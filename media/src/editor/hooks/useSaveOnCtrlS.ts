@@ -28,10 +28,12 @@ export function useSaveOnCtrlS({ nodeId, draft, isDirtyRef, setIsDirty, setError
         prologue: d.prologue, epilogue: d.epilogue } as SaveChapterObjectRequest;
     } else {
       const labelToSave = d.type === 'section' ? undefined : d.label;
+      const claimLabelToSave = d.type === 'definition' || d.type === 'theorem' || d.type === 'remark' ? d.claimLabel : undefined;
       params = {
         id: nodeId, entityType: d.type, body: d.body,
         ...(termsToSave ? { terms: termsToSave } : {}),
         ...(labelToSave ? { label: labelToSave } : {}),
+        ...(claimLabelToSave ? { claimLabel: claimLabelToSave } : {}),
       } as SaveContentObjectRequest;
     }
 

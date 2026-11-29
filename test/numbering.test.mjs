@@ -16,7 +16,7 @@ Module._load = function (request, ...rest) {
 }
 
 const {
-  loadContent, numberContent, resolveFileReferences, heldReferenceItems, describeNumberingProblems, readDisplayTemplates,
+  loadContent, numberContent, editorOutline, resolveFileReferences, heldReferenceItems, describeNumberingProblems, readDisplayTemplates,
 } = await import('../out/test/host.js')
 
 const form = (word) => ({ canonical: word, cases: { ine: { base: word, suffix: 'ben' } } })
@@ -28,6 +28,7 @@ const REGISTRY = {
     theorem: single('theorem', 'tétel'),
     proof: single('proof', 'bizonyítás'),
     remark: single('remark', 'megjegyzés'),
+    claim: { default: 'statement', variants: { statement: form('állítás'), 'ring-axiom': form('gyűrűaxióma') } },
   },
 }
 
@@ -46,6 +47,10 @@ section-index:
 claim-index:
   targets: [claim]
   template: '[{target.parent.index} {target.index} pont]'
+
+claim-noun:
+  targets: [claim]
+  template: '[{target.parent.index} {target.index} {target.label.canonical}]'
 
 chapters:
   targets: [chapter]
@@ -91,9 +96,10 @@ references:
   - { display: chapters, targets: [books.konyv.chapters.ketto, books.konyv.chapters.egy] }
   - { display: claim-index, target: definitions.b.claims.masodik }
   - { text: '[szó szerint]', target: definitions.a }
+  - { display: claim-noun, target: definitions.b.claims.masodik }
 body:
 ${embeds('definitions.b')}  - type: narrative
-    content: '[0], [1], [2], [3], [4], [5], [6].'
+    content: '[0], [1], [2], [3], [4], [5], [6], [7].'
 `)
   const ketto = path.join(book, '02-masodik', '01-ketto')
   yamlFile(ketto, 'chapter.yaml', 'type: chapter\nname: ketto\nlocale: xx\ntitle: Kettő\nsections:\n  - s3\n')
@@ -118,8 +124,7 @@ ${embeds('definitions.b')}  - type: narrative
 
 const S2 = path.join('books', 'konyv', '01-elso', '01-egy', '02-s2.yaml')
 
-function resolveS2(root) {
-  const content = loadContent(root, 'xx')
+function resolveS2(root, content = loadContent(root, 'xx')) {
   const numbering = numberContent(content)
   const templates = readDisplayTemplates(root, 'xx', REGISTRY, ['xx'])
   assert.deepEqual(templates.errors, [])
@@ -159,7 +164,28 @@ test('references resolve through the editor numbering, labels and templates', ()
     '[1.] és [2.]',
     '[1.3. 2. pont]',
     '[szó szerint]',
+    '[1.3. 2. állítás]',
   ])
+})
+
+test('the outline carries the claim noun an entity declares, and a claim reference renders it', () => {
+  const root = fixture()
+  const b = path.join(root, 'knowledge-base', 'proba', 'definitions', 'b.yaml')
+  writeFileSync(b, readFileSync(b, 'utf8').replace('label: axiom\n', 'label: axiom\nclaim-label: ring-axiom\n'))
+  const { outline } = editorOutline(loadContent(root, 'xx'))
+  assert.equal(outline.entities.get('definitions.b').claimLabel, 'ring-axiom')
+  assert.equal(outline.entities.get('definitions.a').claimLabel, undefined)
+  assert.equal(resolveS2(root).shown[7], '[1.3. 2. gyűrűaxióma]')
+})
+
+test('a claim reference follows the claim noun as a save changes it in the model', () => {
+  const root = fixture()
+  const content = loadContent(root, 'xx')
+  const b = content.idToObject.get(content.filePathToId.get(path.join(root, 'knowledge-base', 'proba', 'definitions', 'b.yaml')))
+  b.claimLabel = 'ring-axiom'
+  assert.equal(resolveS2(root, content).shown[7], '[1.3. 2. gyűrűaxióma]')
+  delete b.claimLabel
+  assert.equal(resolveS2(root, content).shown[7], '[1.3. 2. állítás]')
 })
 
 test('the numbering follows the model as a save changes it', () => {

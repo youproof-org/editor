@@ -11,14 +11,15 @@ interface Props {
 }
 
 export default function TermEditingProvider({ setDraft, draftRef, markDirty, children }: Props) {
-  const { handleTermChange, handleLabelChange, subscribeToRename } =
+  const { handleTermChange, handleLabelChange, handleClaimLabelChange, subscribeToRename } =
     useTermEditing({ setDraft, draftRef, markDirty });
 
   const value = useMemo(() => ({
     onTermChange:  handleTermChange,
     onLabelChange: handleLabelChange,
+    onClaimLabelChange: handleClaimLabelChange,
     subscribeToRename,
-  }), [handleTermChange, handleLabelChange, subscribeToRename]);
+  }), [handleTermChange, handleLabelChange, handleClaimLabelChange, subscribeToRename]);
 
   return <TermEditingContext.Provider value={value}>{children}</TermEditingContext.Provider>;
 }

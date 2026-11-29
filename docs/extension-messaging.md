@@ -116,8 +116,14 @@ interface EntityTypeLabels {
   variants: { key: string; canonical: string }[];   // in registry order
 }
 
+// definition | theorem | remark — carry the noun of the entity's claims; a proof holds no claims
+interface ContentClaimLabelFields {
+  claimLabel?:         string;             // the file's `claim-label`, a `claim` variant key; absent = the claim default
+  claimLabelVariants?: EntityTypeLabels;   // this locale's `claim` variants, from the registry
+}
+
 // definition | theorem | remark — have terms
-interface ContentDefinitionData extends ContentObjectBase, ContentEntityLabelFields {
+interface ContentDefinitionData extends ContentObjectBase, ContentEntityLabelFields, ContentClaimLabelFields {
   type: 'definition';
   namespacePath: string;
   terms:      ContentTerm[];
@@ -228,6 +234,7 @@ interface SaveDefinitionParams {
   body:       ContentBlock[];
   terms:      ContentTerm[];
   label?:     string;   // omitted for the type's default, which removes `label` from the file
+  claimLabel?: string;  // omitted for the claim default, which removes `claim-label` from the file
 }
 
 // proof | section — no terms

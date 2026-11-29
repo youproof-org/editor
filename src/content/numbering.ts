@@ -95,6 +95,7 @@ export function editorOutline(content: LoadedContent): { outline: ContentOutline
       locale: entity.locale,
       title: 'title' in entity ? entity.title : undefined,
       label: entity.label,
+      claimLabel: 'claimLabel' in entity ? entity.claimLabel : undefined,
       body: blocks(entity.body),
       terms: 'terms' in entity ? entity.terms.map((term) => term.name) : [],
       attached: entity.type === 'remark' && attached.has(entity),

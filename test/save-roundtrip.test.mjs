@@ -98,6 +98,7 @@ name: proba-definicio
 slug: proba-definicio
 locale: hu
 title: Próba definíció
+claim-label: ring-axiom
 remarks:
   - proba-megjegyzes
 terms:
@@ -846,4 +847,69 @@ test('a file with a labels block refuses to save, and the file is left untouched
   assert.equal(obj.label, undefined)
   assert.throws(() => saveFromModel(id, content), /still has a 'labels' block/)
   assert.equal(readFileSync(file, 'utf8'), before, 'nothing was written')
+})
+
+// ---------------------------------------------------------------------------
+// Claim nouns
+//
+// A definition, theorem or remark names the noun of its claims with
+// `claim-label`, absent for the claim default. A proof holds no claims, so the
+// editor doesn't model it there and leaves what the file has.
+// ---------------------------------------------------------------------------
+
+test('a claim label is read into the model and survives a save byte for byte', () => {
+  const root = fixture()
+  const before = readFileSync(path.join(root, DEF_REL), 'utf8')
+  assert.equal(nodeFor(root, DEF_REL).obj.claimLabel, 'ring-axiom')
+  assert.equal(saveAll(root)[DEF_REL], before)
+  assert.equal(saveAllThroughPanel(root)[DEF_REL], before)
+})
+
+test('a claim label keeps its place when another change rewrites the file', () => {
+  const root = fixture()
+  const { content, id, obj } = nodeFor(root, DEF_REL)
+  obj.body[0].content = 'Átírt [[first-term]] szöveg.'
+  saveFromModel(id, content)
+  const keys = Object.keys(readDef(root))
+  assert.equal(keys[keys.indexOf('title') + 1], 'claim-label')
+})
+
+test('choosing the default claim noun removes claim-label from the file', () => {
+  const root = fixture()
+  const { content, id, obj } = nodeFor(root, DEF_REL)
+  delete obj.claimLabel
+  saveFromModel(id, content)
+  assert.ok(!('claim-label' in readDef(root)))
+})
+
+test('a newly set claim label is written right after label', () => {
+  const root = fixture()
+  const { content, id, obj } = nodeFor(root, THM_REL)
+  obj.claimLabel = 'group-axiom'
+  saveFromModel(id, content)
+  const thm = doc(readFileSync(path.join(root, THM_REL), 'utf8'))
+  assert.equal(thm['claim-label'], 'group-axiom')
+  const keys = Object.keys(thm)
+  assert.equal(keys[keys.indexOf('label') + 1], 'claim-label')
+})
+
+test('a claim label the registry does not know is kept as the file has it', () => {
+  const root = fixture()
+  const file = path.join(root, DEF_REL)
+  writeFileSync(file, readFileSync(file, 'utf8').replace('claim-label: ring-axiom', 'claim-label: no-such-noun'))
+  const before = readFileSync(file, 'utf8')
+  assert.equal(nodeFor(root, DEF_REL).obj.claimLabel, 'no-such-noun')
+  assert.equal(saveAllThroughPanel(root)[DEF_REL], before)
+})
+
+test('a claim label on a proof is not modelled, and a save leaves it in the file', () => {
+  const root = fixture()
+  const rel = path.join('knowledge-base', 'proba', 'proofs', 'proba-bizonyitas.yaml')
+  const file = path.join(root, rel)
+  writeFileSync(file, readFileSync(file, 'utf8').replace('locale: hu\n', 'locale: hu\nclaim-label: ring-axiom\n'))
+  const { content, id, obj } = nodeFor(root, rel)
+  assert.equal(obj.claimLabel, undefined)
+  obj.body[0].content = 'Átírt bizonyítás.'
+  saveFromModel(id, content)
+  assert.equal(doc(readFileSync(file, 'utf8'))['claim-label'], 'ring-axiom')
 })

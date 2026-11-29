@@ -34,10 +34,19 @@ export function useTermEditing({ setDraft, draftRef, markDirty }: Params) {
     markDirty();
   }, [markDirty]);
 
+  const handleClaimLabelChange = useCallback((claimLabel: string | undefined) => {
+    setDraft(prev => {
+      if (!prev || (prev.type !== 'definition' && prev.type !== 'theorem' && prev.type !== 'remark')) return prev;
+      const { claimLabel: _previous, ...rest } = prev;
+      return claimLabel === undefined ? rest : { ...rest, claimLabel };
+    });
+    markDirty();
+  }, [markDirty]);
+
   const subscribeToRename = useCallback((handler: (e: RenameEvent) => void) => {
     renameHandlersRef.current.add(handler);
     return () => { renameHandlersRef.current.delete(handler); };
   }, []);
 
-  return { handleTermChange, handleLabelChange, subscribeToRename };
+  return { handleTermChange, handleLabelChange, handleClaimLabelChange, subscribeToRename };
 }

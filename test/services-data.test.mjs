@@ -89,6 +89,18 @@ test('entity data carries the variants for its own locale and type', () => {
   assert.equal(entityLabelFields({ type: 'theorem', locale: 'zz' }, services).labelVariants, undefined)
 })
 
+test('a definition, theorem or remark carries its claim noun and the claim variants, and a proof neither', () => {
+  const services = readServicesData(servicesDir())
+  for (const type of ['definition', 'theorem', 'remark']) {
+    const fields = entityLabelFields({ type, locale: 'xx', claimLabel: 'statement' }, services)
+    assert.equal(fields.claimLabel, 'statement', type)
+    assert.deepEqual(fields.claimLabelVariants, { default: 'statement', variants: [{ key: 'statement', canonical: 'állítás' }] }, type)
+  }
+  const proof = entityLabelFields({ type: 'proof', locale: 'xx', claimLabel: 'statement' }, services)
+  assert.equal(proof.claimLabel, undefined)
+  assert.equal(proof.claimLabelVariants, undefined)
+})
+
 test('a missing locales.json is an error naming the path and the setting', () => {
   const root = servicesDir({ locales: null })
   assert.throws(() => readServicesData(root), (err) => {
