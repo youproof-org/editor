@@ -29,6 +29,7 @@ const localeLabels = () => ({
   theorem: { default: 'main', variants: { main: form('főszó', '-a'), minor: form('mellék', '-b') } },
   proof: single('only', 'egyetlen'),
   remark: single('note', 'jegyzet'),
+  claim: single('statement', 'állítás'),
 })
 const REGISTRY = { xx: localeLabels(), yy: localeLabels() }
 
