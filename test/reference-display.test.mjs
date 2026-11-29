@@ -77,7 +77,7 @@ function fixture({ ghost = false } = {}) {
 function resolution(root) {
   const templates = readDisplayTemplates(root, 'xx', REGISTRY, ['xx'])
   assert.deepEqual(templates.errors, [])
-  return { numbering: numberContent(loadContent(root, 'xx')), templates: templates.collection, labels: REGISTRY }
+  return { numbering: numberContent(loadContent(root, 'xx')), templates: templates.collection, registry: REGISTRY }
 }
 
 const payload = (item) => encodeReferenceToken(item).slice(2, -1)

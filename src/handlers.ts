@@ -8,7 +8,7 @@ import type { PanelManager } from './views/panelManager';
 import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark, FileReferences } from './content/model';
 import {
   fqnJoin, isExternalTarget, KEBAB_CASE, KB_ENTITY_TYPES as LABELLED_ENTITY_TYPES,
-  type EntityLabelRegistry, type FqnStep, type RefTargetKind,
+  type LabelRegistry, type FqnStep, type RefTargetKind,
 } from '@youproof.org/content-model';
 import { fileReferenceTexts, readReferences, type DisplayTemplateCollection } from '@youproof.org/display-templates';
 import { contentFileText } from './content/writer';
@@ -87,7 +87,7 @@ export function registerHandlers(ctx: HandlerContext): void {
     if (typeof resolution === 'string') return resolution;
     const cached = cachedChoices?.resolution;
     if (cachedChoices && cached && cached.numbering === resolution.numbering && cached.templates === resolution.templates &&
-        cached.labels === resolution.labels) {
+        cached.registry === resolution.registry) {
       return cachedChoices.choices;
     }
     const choices = buildReferenceChoices(getContent(), resolution);
@@ -621,7 +621,7 @@ function showingServicesErrors<T>(fn: () => T): T {
   }
 }
 
-function labelVariantsFor(registry: EntityLabelRegistry | null, locale: string, type: string): EntityTypeLabels | undefined {
+function labelVariantsFor(registry: LabelRegistry | null, locale: string, type: string): EntityTypeLabels | undefined {
   if (!registry || !Object.prototype.hasOwnProperty.call(registry, locale)) return undefined;
   if (!KB_ENTITY_TYPES.includes(type)) return undefined;
   const labels = registry[locale][type as KbEntityType];
@@ -634,13 +634,13 @@ function labelVariantsFor(registry: EntityLabelRegistry | null, locale: string, 
 // Exported for test/services-data.test.mjs. Not part of the extension's public surface.
 export function entityLabelFields(obj: Record<string, unknown>, services: ServicesData): Record<string, unknown> {
   const locale = obj['locale'] as string;
-  const labelVariants = labelVariantsFor(services.entityLabels, locale, obj['type'] as string);
+  const labelVariants = labelVariantsFor(services.labelRegistry, locale, obj['type'] as string);
   return {
     locale,
     ...(typeof obj['label'] === 'string' ? { label: obj['label'] } : {}),
     ...(obj['hasLabelsBlock'] ? { hasLabelsBlock: true } : {}),
     ...(labelVariants ? { labelVariants } : {}),
-    ...(services.entityLabelsError ? { labelRegistryError: services.entityLabelsError } : {}),
+    ...(services.labelRegistryError ? { labelRegistryError: services.labelRegistryError } : {}),
   };
 }
 

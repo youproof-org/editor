@@ -6,7 +6,7 @@ export type NodeType =
   | 'definition' | 'theorem' | 'proof' | 'remark';
 
 // `label` names a variant in the services label registry (mirrored in
-// src/protocol/entityLabels.ts); absent means the type's default. `hasLabelsBlock`
+// src/protocol/contentTypes.ts); absent means the type's default. `hasLabelsBlock`
 // flags a file that still carries the per-entity `labels` block the site now
 // rejects, so the editor can refuse to save it instead of rewriting it.
 export interface EntityLabelFields { label?: string; hasLabelsBlock?: boolean; }

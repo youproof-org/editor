@@ -43,7 +43,7 @@ function tokenSources(text, kind) {
 
 function templatesOf(root) {
   const services = readServicesData(servicesDir)
-  const templates = readDisplayTemplates(root, locale, services.entityLabels, services.localeConfig.locales)
+  const templates = readDisplayTemplates(root, locale, services.labelRegistry, services.localeConfig.locales)
   assert.deepEqual(templates.errors, [])
   return templates.collection
 }
@@ -103,7 +103,7 @@ function choicesOf(root) {
   const services = readServicesData(servicesDir)
   const templates = templatesOf(root)
   const content = loadContent(root, locale, locale, templates)
-  const resolution = { numbering: numberContent(content), templates, labels: services.entityLabels }
+  const resolution = { numbering: numberContent(content), templates, registry: services.labelRegistry }
   return { content, resolution, choices: buildReferenceChoices(content, resolution) }
 }
 

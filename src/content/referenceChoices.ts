@@ -1,5 +1,5 @@
 import {
-  entityLabels, fqnJoin, isExternalTarget, parseFqn, parseRefTarget, type EntityLabelRegistry, type PathRefTarget,
+  labels, fqnJoin, isExternalTarget, parseFqn, parseRefTarget, type LabelRegistry, type PathRefTarget,
 } from '@youproof.org/content-model';
 import { groupKeys, type DisplayTemplateCollection } from '@youproof.org/display-templates';
 import type { DisplayTemplateChoice, ReferenceChoices, ReferenceTargetChoice } from '../protocol/contentTypes';
@@ -93,7 +93,7 @@ type TermOwner = Definition | Theorem | Remark;
  * how the loaded files use each.
  */
 export function buildReferenceChoices(content: LoadedContent, resolution: ReferenceResolution): ReferenceChoices {
-  const { numbering, labels } = resolution;
+  const { numbering, registry } = resolution;
   const { index } = numbering;
   const usage = countUsage(content);
   const targets: ReferenceTargetChoice[] = [];
@@ -106,7 +106,7 @@ export function buildReferenceChoices(content: LoadedContent, resolution: Refere
     targets.push({
       ...choice,
       ...(position !== undefined ? { position } : {}),
-      groups: groupKeys(target, index, labels),
+      groups: groupKeys(target, index, registry),
       ...(problem ? { problem } : {}),
     });
   };
@@ -128,7 +128,7 @@ export function buildReferenceChoices(content: LoadedContent, resolution: Refere
   const { names } = editorOutline(content);
   const labelOf = new Map<string, { label: string; labelName: string }>();
   for (const [entity, fqn] of names) {
-    const labelName = capitalize(entityLabelName(labels, entity.locale, entity.type, entity.label));
+    const labelName = capitalize(entityLabelName(registry, entity.locale, entity.type, entity.label));
     const number = index.embedding.get(fqn)?.index;
     labelOf.set(fqn, { label: number ? `${number} ${labelName}` : labelName, labelName });
   }
@@ -183,9 +183,9 @@ function addressable(path: string): PathRefTarget | undefined {
   }
 }
 
-function entityLabelName(labels: EntityLabelRegistry, locale: string, type: string, variant?: string): string {
+function entityLabelName(registry: LabelRegistry, locale: string, type: string, variant?: string): string {
   try {
-    return entityLabels(labels, locale, type, variant).canonical;
+    return labels(registry, locale, type, variant).canonical;
   } catch {
     return type;
   }

@@ -132,7 +132,7 @@ function choicesOf(root) {
   assert.deepEqual(templates.errors, [])
   const content = loadContent(root, 'xx', 'xx', templates.collection)
   const numbering = numberContent(content)
-  const resolution = { numbering, templates: templates.collection, labels: REGISTRY }
+  const resolution = { numbering, templates: templates.collection, registry: REGISTRY }
   return { content, numbering, resolution, choices: buildReferenceChoices(content, resolution) }
 }
 

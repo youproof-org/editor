@@ -1,6 +1,6 @@
 import {
   fqnJoin, indexContent, parseFqn, refTargetKey,
-  type ContentIndex, type ContentOutline, type EntityLabelRegistry, type OutlineBlock, type OutlineEntity,
+  type ContentIndex, type ContentOutline, type LabelRegistry, type OutlineBlock, type OutlineEntity,
   type RefTarget as PathOrUrlTarget,
 } from '@youproof.org/content-model';
 import {
@@ -210,7 +210,7 @@ export interface ReferenceResolution {
   numbering: ContentNumbering;
   /** The file's locale's display template collection. */
   templates: DisplayTemplateCollection | undefined;
-  labels: EntityLabelRegistry;
+  registry: LabelRegistry;
 }
 
 /**
@@ -225,7 +225,7 @@ export function resolveEditorReference(item: ReferenceItem, locale: string, reso
     }
   }
   return resolveReference(item, {
-    locale, templates: resolution.templates, content: resolution.numbering.index, labels: resolution.labels,
+    locale, templates: resolution.templates, content: resolution.numbering.index, registry: resolution.registry,
   });
 }
 
