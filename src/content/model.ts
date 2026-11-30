@@ -6,10 +6,15 @@ export type NodeType =
   | 'definition' | 'theorem' | 'proof' | 'remark';
 
 // `label` names a variant in the services label registry (mirrored in
-// src/protocol/entityLabels.ts); absent means the type's default. `hasLabelsBlock`
+// src/protocol/contentTypes.ts); absent means the type's default. `hasLabelsBlock`
 // flags a file that still carries the per-entity `labels` block the site now
 // rejects, so the editor can refuse to save it instead of rewriting it.
 export interface EntityLabelFields { label?: string; hasLabelsBlock?: boolean; }
+
+// `claimLabel` names a `claim` variant in the same registry, the noun of the
+// entity's claims, read from `claim-label`; absent means the claim default. A
+// proof holds no claims, so it has none.
+export interface ClaimLabelFields { claimLabel?: string; }
 
 // ─── Term (inline, no file) ───────────────────────────────────────────────────
 
@@ -191,7 +196,7 @@ export interface Namespace {
   parent: Namespace | null;
 }
 
-export interface Definition extends EntityLabelFields {
+export interface Definition extends EntityLabelFields, ClaimLabelFields {
   id: string; filePath: string; type: 'definition';
   name: string; namespacePath: string; locale: string;
   title?: string;
@@ -202,7 +207,7 @@ export interface Definition extends EntityLabelFields {
   namespace: Namespace;
 }
 
-export interface Theorem extends EntityLabelFields {
+export interface Theorem extends EntityLabelFields, ClaimLabelFields {
   id: string; filePath: string; type: 'theorem';
   name: string; namespacePath: string; locale: string;
   title?: string;
@@ -223,7 +228,7 @@ export interface Proof extends EntityLabelFields {
   namespace: Namespace;
 }
 
-export interface Remark extends EntityLabelFields {
+export interface Remark extends EntityLabelFields, ClaimLabelFields {
   id: string; filePath: string; type: 'remark';
   name: string; namespacePath: string; locale: string;
   terms: Term[];

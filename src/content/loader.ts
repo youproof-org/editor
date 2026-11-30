@@ -8,6 +8,7 @@ import type {
   Term, RefTarget, RefTargetType, RefParent, FileReferences,
   ContentBlock, BlockParent,
   SubsectionBlock, DetailsBlock, EmbedBlock,
+  ClaimLabelFields,
   EntityLabelFields,
 } from './model';
 import { fqnJoin, isExternalTarget, parseFqn, type FqnStep, type RefTargetKind } from '@youproof.org/content-model';
@@ -141,6 +142,10 @@ export function loadContent(
       ...(typeof data['label'] === 'string' ? { label: data['label'] } : {}),
       ...('labels' in data ? { hasLabelsBlock: true } : {}),
     };
+  }
+
+  function readClaimLabel(data: Record<string, unknown>): ClaimLabelFields {
+    return typeof data['claim-label'] === 'string' ? { claimLabel: data['claim-label'] } : {};
   }
 
   function parseLogo(raw: unknown): { src: string; alt: string } | undefined {
@@ -520,6 +525,7 @@ export function loadContent(
           id, filePath, type: 'definition', name, namespacePath: nsPath, locale: localeOf(data),
           title: data['title'] as string | undefined,
           ...readLabelFields(data),
+          ...readClaimLabel(data),
           terms: [], references: noReferences(), body: [], remarks: [], namespace,
         };
         registerFile(id, filePath); reg(id, def); regRef(key, id);
@@ -537,6 +543,7 @@ export function loadContent(
           id, filePath, type: 'theorem', name, namespacePath: nsPath, locale: localeOf(data),
           title: data['title'] as string | undefined,
           ...readLabelFields(data),
+          ...readClaimLabel(data),
           terms: [], references: noReferences(), body: [], proofs: [], remarks: [], namespace,
         };
         registerFile(id, filePath); reg(id, thm); regRef(key, id);
@@ -567,6 +574,7 @@ export function loadContent(
       const rem: Remark = {
         id, filePath, type: 'remark', name, namespacePath: nsPath, locale: localeOf(data),
         ...readLabelFields(data),
+        ...readClaimLabel(data),
         terms: [], references: noReferences(), body: [], namespace,
       };
       registerFile(id, filePath); reg(id, rem); regRef(key, id);

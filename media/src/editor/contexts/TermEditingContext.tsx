@@ -5,6 +5,7 @@ import type { ContentTerm } from '../../shared/types';
 export interface TermEditingContextValue {
   onTermChange:      (updated: ContentTerm) => void;
   onLabelChange:     (label: string | undefined) => void;
+  onClaimLabelChange: (claimLabel: string | undefined) => void;
   subscribeToRename: (handler: (event: RenameEvent) => void) => () => void;
 }
 

@@ -40,8 +40,8 @@ export function activate(context: vscode.ExtensionContext): void {
       vscode.workspace.getConfiguration('youproof').get<string>('defaultLocale'),
     );
     setLocales(loaded.localeConfig.locales);
-    if (loaded.entityLabelsError) {
-      vscode.window.showErrorMessage(`${loaded.entityLabelsError} The entity label picker is unavailable until it is fixed.`);
+    if (loaded.labelRegistryError) {
+      vscode.window.showErrorMessage(`${loaded.labelRegistryError} The entity label picker is unavailable until it is fixed.`);
     }
     if (!activeLocale || !loaded.localeConfig.locales.includes(activeLocale)) {
       activeLocale = loaded.localeConfig.defaultLocale;
@@ -55,9 +55,9 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   function reloadDisplayTemplates(): DisplayTemplates {
-    const { localeConfig, entityLabels } = getServices();
+    const { localeConfig, labelRegistry } = getServices();
     const loaded = readDisplayTemplates(
-      resolveContentRoot(context), activeLocale ?? localeConfig.defaultLocale, entityLabels, localeConfig.locales,
+      resolveContentRoot(context), activeLocale ?? localeConfig.defaultLocale, labelRegistry, localeConfig.locales,
     );
     const problem = describeDisplayTemplateErrors(loaded);
     if (problem) vscode.window.showErrorMessage(problem);
@@ -90,9 +90,9 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   function getReferenceResolution(): ReferenceResolution | string {
-    const { entityLabels } = getServices();
-    if (!entityLabels) return 'The entity label registry could not be read, so references can\'t be rendered until it is fixed.';
-    return { numbering: getNumbering(), templates: getDisplayTemplates().collection, labels: entityLabels };
+    const { labelRegistry } = getServices();
+    if (!labelRegistry) return 'The label registry could not be read, so references can\'t be rendered until it is fixed.';
+    return { numbering: getNumbering(), templates: getDisplayTemplates().collection, registry: labelRegistry };
   }
 
   // Shown when the problems change, so a save that leaves them as they were

@@ -60,7 +60,7 @@
         },
         "youproof.servicesRoot": {
           "type": "string",
-          "description": "Path to a services checkout, read for its locales (apps/website/lib/i18n/locales.json) and entity label registry (apps/website/lib/i18n/entity-labels.json). Absolute, or relative to the workspace root. Defaults to a services folder beside the content repo."
+          "description": "Path to a services checkout, read for its locales (apps/website/lib/i18n/locales.json) and label registry (apps/website/lib/i18n/labels.json). Absolute, or relative to the workspace root. Defaults to a services folder beside the content repo."
         },
         "youproof.defaultLocale": {
           "type": "string",

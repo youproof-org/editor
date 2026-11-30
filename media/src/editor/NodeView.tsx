@@ -11,6 +11,7 @@ import TargetSelectionProvider from './TargetSelectionProvider';
 import TermEditingProvider from './TermEditingProvider';
 import ReferencePopupProvider from './ReferencePopupProvider';
 import EntityHeader from './EntityHeader';
+import { hasClaimBlock } from './labelPickerState';
 import EntityBody from './EntityBody';
 import EditorTabs from './EditorTabs';
 import { ReferenceDisplayStore, ReferenceDisplaysContext } from './referenceDisplays';
@@ -63,6 +64,11 @@ export default function NodeView({ nodeId }: Props) {
               locale: draft.locale, type: draft.type, label: draft.label, hasLabelsBlock: draft.hasLabelsBlock ?? false,
               labelVariants: draft.labelVariants, labelRegistryError: draft.labelRegistryError,
             }}
+            claimLabel={draft.type === 'definition' || draft.type === 'theorem' || draft.type === 'remark' ? {
+              locale: draft.locale, type: draft.type, claimLabel: draft.claimLabel,
+              claimLabelVariants: draft.claimLabelVariants, labelRegistryError: draft.labelRegistryError,
+              hasClaims: hasClaimBlock(draft.body),
+            } : undefined}
             hasReferencesDictionary={draft.hasReferencesDictionary ?? false}
           />
           <div className="blocks">

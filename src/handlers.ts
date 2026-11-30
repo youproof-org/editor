@@ -7,8 +7,8 @@ import type { MessageServer } from './protocol/messageServer';
 import type { PanelManager } from './views/panelManager';
 import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark, FileReferences } from './content/model';
 import {
-  fqnJoin, isExternalTarget, KEBAB_CASE, KB_ENTITY_TYPES as LABELLED_ENTITY_TYPES,
-  type EntityLabelRegistry, type FqnStep, type RefTargetKind,
+  fqnJoin, isExternalTarget, KEBAB_CASE, KB_ENTITY_TYPES as LABELLED_ENTITY_TYPES, LABEL_TYPES,
+  type LabelRegistry, type LabelTypeName, type FqnStep, type RefTargetKind,
 } from '@youproof.org/content-model';
 import { fileReferenceTexts, readReferences, type DisplayTemplateCollection } from '@youproof.org/display-templates';
 import { contentFileText } from './content/writer';
@@ -25,7 +25,6 @@ import type {
   ContentTreeItem,
   ContentTargetObject,
   ContentTerm,
-  KbEntityType,
   EntityTypeLabels,
   GetContentObjectRequest,
   SelectContentObjectRequest,
@@ -87,7 +86,7 @@ export function registerHandlers(ctx: HandlerContext): void {
     if (typeof resolution === 'string') return resolution;
     const cached = cachedChoices?.resolution;
     if (cachedChoices && cached && cached.numbering === resolution.numbering && cached.templates === resolution.templates &&
-        cached.labels === resolution.labels) {
+        cached.registry === resolution.registry) {
       return cachedChoices.choices;
     }
     const choices = buildReferenceChoices(getContent(), resolution);
@@ -226,6 +225,11 @@ export function registerHandlers(ctx: HandlerContext): void {
       const { label } = p as { label?: string };
       if (label) obj['label'] = label;
       else delete obj['label'];
+    }
+    if (CLAIM_BEARING_TYPES.includes(p.entityType)) {
+      const { claimLabel } = p as { claimLabel?: string };
+      if (claimLabel) obj['claimLabel'] = claimLabel;
+      else delete obj['claimLabel'];
     }
 
     const problems = saveFromModel(p.id, content, getDisplayTemplates());
@@ -605,6 +609,8 @@ function findOwner(
 // destroy such a block.
 const TERM_BEARING_TYPES = ['definition', 'theorem', 'remark'];
 
+const CLAIM_BEARING_TYPES: readonly string[] = ['definition', 'theorem', 'remark'];
+
 const KB_ENTITY_TYPES: readonly string[] = LABELLED_ENTITY_TYPES;
 
 function reportSavedReferenceProblems(filePath: string, problems: readonly string[]): void {
@@ -621,10 +627,10 @@ function showingServicesErrors<T>(fn: () => T): T {
   }
 }
 
-function labelVariantsFor(registry: EntityLabelRegistry | null, locale: string, type: string): EntityTypeLabels | undefined {
+function labelVariantsFor(registry: LabelRegistry | null, locale: string, type: string): EntityTypeLabels | undefined {
   if (!registry || !Object.prototype.hasOwnProperty.call(registry, locale)) return undefined;
-  if (!KB_ENTITY_TYPES.includes(type)) return undefined;
-  const labels = registry[locale][type as KbEntityType];
+  if (!(LABEL_TYPES as readonly string[]).includes(type)) return undefined;
+  const labels = registry[locale][type as LabelTypeName];
   return {
     default: labels.default,
     variants: Object.entries(labels.variants).map(([key, variant]) => ({ key, canonical: variant.canonical })),
@@ -634,13 +640,17 @@ function labelVariantsFor(registry: EntityLabelRegistry | null, locale: string, 
 // Exported for test/services-data.test.mjs. Not part of the extension's public surface.
 export function entityLabelFields(obj: Record<string, unknown>, services: ServicesData): Record<string, unknown> {
   const locale = obj['locale'] as string;
-  const labelVariants = labelVariantsFor(services.entityLabels, locale, obj['type'] as string);
+  const type = obj['type'] as string;
+  const labelVariants = labelVariantsFor(services.labelRegistry, locale, type);
+  const claimLabelVariants = CLAIM_BEARING_TYPES.includes(type) ? labelVariantsFor(services.labelRegistry, locale, 'claim') : undefined;
   return {
     locale,
     ...(typeof obj['label'] === 'string' ? { label: obj['label'] } : {}),
     ...(obj['hasLabelsBlock'] ? { hasLabelsBlock: true } : {}),
     ...(labelVariants ? { labelVariants } : {}),
-    ...(services.entityLabelsError ? { labelRegistryError: services.entityLabelsError } : {}),
+    ...(CLAIM_BEARING_TYPES.includes(type) && typeof obj['claimLabel'] === 'string' ? { claimLabel: obj['claimLabel'] } : {}),
+    ...(claimLabelVariants ? { claimLabelVariants } : {}),
+    ...(services.labelRegistryError ? { labelRegistryError: services.labelRegistryError } : {}),
   };
 }
 
@@ -743,6 +753,10 @@ export function saveFromModel(id: string, content: LoadedContent, templates?: Di
   if (KB_ENTITY_TYPES.includes(type)) {
     if (typeof obj['label'] === 'string' && obj['label']) yamlDoc['label'] = obj['label'];
     else delete yamlDoc['label'];
+  }
+  if (CLAIM_BEARING_TYPES.includes(type)) {
+    if (typeof obj['claimLabel'] === 'string' && obj['claimLabel']) yamlDoc['claim-label'] = obj['claimLabel'];
+    else delete yamlDoc['claim-label'];
   }
 
   const rewritten = contentFileText(yamlDoc, type, section);

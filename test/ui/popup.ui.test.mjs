@@ -290,7 +290,7 @@ test('the popup refreshes its previews when the templates file changes, and show
   await waitFor(async () => (await popup(page).innerText()).includes('TÉTEL'))
   await page.keyboard.press('Escape')
   const { writeFileSync } = await import('node:fs')
-  writeFileSync(s.servicesFile('entity-labels.json'), '{ broken')
+  writeFileSync(s.servicesFile('labels.json'), '{ broken')
   await s.request('reloadModel', {})
   const again = await s.open('Prímek')
   await again.locator('.cm-yp-ref').first().click(); await pause(again, 300)

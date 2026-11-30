@@ -185,9 +185,9 @@ const servicesDir = process.env.SERVICES_DIR || path.resolve(path.dirname(fileUR
 test('on the real content, prím, prímsz and 24.16 find what authors cite', { skip: !contentDir && 'set YOUPROOF_CONTENT_DIR to a content checkout' }, () => {
   const root = path.resolve(contentDir)
   const services = host.readServicesData(servicesDir)
-  const templates = host.readDisplayTemplates(root, 'hu', services.entityLabels, services.localeConfig.locales).collection
+  const templates = host.readDisplayTemplates(root, 'hu', services.labelRegistry, services.localeConfig.locales).collection
   const content = host.loadContent(root, 'hu', 'hu', templates)
-  const choices = host.buildReferenceChoices(content, { numbering: host.numberContent(content), templates, labels: services.entityLabels })
+  const choices = host.buildReferenceChoices(content, { numbering: host.numberContent(content), templates, registry: services.labelRegistry })
   const first = (query) => searchReferenceTargets(choices, query)[0]
   assert.deepEqual([first('prím').text, first('prím').target.path], ['prím', 'definitions.primtulajdonsagu-elem.terms.prime'])
   assert.equal(first('prímsz').text, 'prímszám')

@@ -1,4 +1,4 @@
-// The editor reads its locales and entity label variants from a services
+// The editor reads its locales and label variants from a services
 // checkout instead of keeping copies. These pin how that checkout is found, what
 // is read from it, and what happens when a file is missing or malformed.
 import { test } from 'node:test'
@@ -15,7 +15,7 @@ Module._load = function (request, ...rest) {
 }
 
 const {
-  readServicesData, resolveServicesRoot, ServicesDataError, LOCALES_FILE, ENTITY_LABELS_FILE,
+  readServicesData, resolveServicesRoot, ServicesDataError, LOCALES_FILE, LABELS_FILE,
   entityLabelFields,
 } = await import('../out/test/host.js')
 
@@ -29,6 +29,7 @@ const localeLabels = () => ({
   theorem: { default: 'main', variants: { main: form('főszó', '-a'), minor: form('mellék', '-b') } },
   proof: single('only', 'egyetlen'),
   remark: single('note', 'jegyzet'),
+  claim: single('statement', 'állítás'),
 })
 const REGISTRY = { xx: localeLabels(), yy: localeLabels() }
 
@@ -40,7 +41,7 @@ function servicesDir({ locales = LOCALES, registry = REGISTRY } = {}) {
     writeFileSync(path.join(root, file), typeof data === 'string' ? data : JSON.stringify(data))
   }
   write(LOCALES_FILE, locales)
-  write(ENTITY_LABELS_FILE, registry)
+  write(LABELS_FILE, registry)
   return root
 }
 
@@ -55,9 +56,9 @@ test('servicesRoot defaults to a services folder beside the content repo', () =>
 test('locales and label variants are read from the services checkout', () => {
   const data = readServicesData(servicesDir())
   assert.deepEqual(data.localeConfig, { locales: ['xx', 'yy'], defaultLocale: 'xx' })
-  assert.equal(data.entityLabelsError, undefined)
-  assert.deepEqual(data.entityLabels.xx.cases, ['c1'])
-  assert.deepEqual(data.entityLabels.xx.theorem.variants.minor, { canonical: 'mellék', cases: { c1: { base: 'mellék', suffix: '-b' } } })
+  assert.equal(data.labelRegistryError, undefined)
+  assert.deepEqual(data.labelRegistry.xx.cases, ['c1'])
+  assert.deepEqual(data.labelRegistry.xx.theorem.variants.minor, { canonical: 'mellék', cases: { c1: { base: 'mellék', suffix: '-b' } } })
 })
 
 test('the webview gets each variant as a key and its canonical word', () => {
@@ -74,10 +75,10 @@ test('a registry the site build would reject is reported with what is wrong', ()
   registry.zz = localeLabels()
   const root = servicesDir({ registry })
   const data = readServicesData(root)
-  assert.equal(data.entityLabels, null)
-  assert.ok(data.entityLabelsError.includes(path.join(root, ENTITY_LABELS_FILE)), data.entityLabelsError)
-  assert.match(data.entityLabelsError, /yy\.theorem\.minor: missing case 'c1'/)
-  assert.match(data.entityLabelsError, /'zz' is not a configured locale/)
+  assert.equal(data.labelRegistry, null)
+  assert.ok(data.labelRegistryError.includes(path.join(root, LABELS_FILE)), data.labelRegistryError)
+  assert.match(data.labelRegistryError, /yy\.theorem\.minor: missing case 'c1'/)
+  assert.match(data.labelRegistryError, /'zz' is not a configured locale/)
 })
 
 test('entity data carries the variants for its own locale and type', () => {
@@ -86,6 +87,18 @@ test('entity data carries the variants for its own locale and type', () => {
   assert.equal(fields.label, 'minor')
   assert.deepEqual(fields.labelVariants.variants.map((v) => v.key), ['main', 'minor'])
   assert.equal(entityLabelFields({ type: 'theorem', locale: 'zz' }, services).labelVariants, undefined)
+})
+
+test('a definition, theorem or remark carries its claim noun and the claim variants, and a proof neither', () => {
+  const services = readServicesData(servicesDir())
+  for (const type of ['definition', 'theorem', 'remark']) {
+    const fields = entityLabelFields({ type, locale: 'xx', claimLabel: 'statement' }, services)
+    assert.equal(fields.claimLabel, 'statement', type)
+    assert.deepEqual(fields.claimLabelVariants, { default: 'statement', variants: [{ key: 'statement', canonical: 'állítás' }] }, type)
+  }
+  const proof = entityLabelFields({ type: 'proof', locale: 'xx', claimLabel: 'statement' }, services)
+  assert.equal(proof.claimLabel, undefined)
+  assert.equal(proof.claimLabelVariants, undefined)
 })
 
 test('a missing locales.json is an error naming the path and the setting', () => {
@@ -108,8 +121,8 @@ test('a missing or malformed registry leaves locales loaded and reports the path
     const root = servicesDir({ registry })
     const data = readServicesData(root)
     assert.deepEqual(data.localeConfig.locales, ['xx', 'yy'])
-    assert.equal(data.entityLabels, null)
-    assert.ok(data.entityLabelsError.includes(path.join(root, ENTITY_LABELS_FILE)), data.entityLabelsError)
+    assert.equal(data.labelRegistry, null)
+    assert.ok(data.labelRegistryError.includes(path.join(root, LABELS_FILE)), data.labelRegistryError)
     const fields = entityLabelFields({ type: 'theorem', locale: 'xx', hasLabelsBlock: true }, data)
     assert.equal(fields.labelVariants, undefined)
     assert.equal(fields.hasLabelsBlock, true)

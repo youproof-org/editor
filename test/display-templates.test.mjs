@@ -102,5 +102,5 @@ test('a file that is not valid YAML is one error and no templates', () => {
 test('without a label registry the collection is not read, and says why', () => {
   const read = readDisplayTemplates(contentRoot(VALID), 'xx', null, LOCALES)
   assert.deepEqual(read.collection, {})
-  assert.match(read.errors[0], /entity label registry/)
+  assert.match(read.errors[0], /label registry/)
 })

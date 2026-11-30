@@ -107,7 +107,7 @@ export async function openSession({ content = FIXTURE } = {}) {
       return page
     },
     file: (rel) => path.join(root, rel),
-    /** The copy of the services files the extension reads, the locales and the entity label registry. */
+    /** The copy of the services files the extension reads, the locales and the label registry. */
     servicesFile: (name) => path.join(services, I18N, name),
     read: (rel) => readFileSync(path.join(root, rel), 'utf8'),
     write(rel, text) {

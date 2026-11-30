@@ -54,16 +54,16 @@ test('a broken templates file shows its problem in a pop-up and in the reference
   assert.equal((await tokenTexts(page))[3], 'az [1.2. Tétel]')
 })
 
-test('a broken entity label registry shows its error on every reference once the content is reloaded', async (t) => {
+test('a broken label registry shows its error on every reference once the content is reloaded', async (t) => {
   const s = await fresh(t)
   await s.open('Prímek')
-  writeFileSync(s.servicesFile('entity-labels.json'), '{ not json')
+  writeFileSync(s.servicesFile('labels.json'), '{ not json')
   await s.request('reloadModel', {})
   const page = await s.open('Prímek')
   const errors = await errorTokens(page)
   assert.equal(errors.length, 10)
   assert.ok(errors.every(([, reason]) => /registry/.test(reason)), JSON.stringify(errors[0]))
-  assert.ok(s.errors.some((message) => /entity-labels\.json/.test(message)))
+  assert.ok(s.errors.some((message) => /labels\.json/.test(message)))
 })
 
 test('reordering embeds and saving renumbers the references in another open panel', async (t) => {

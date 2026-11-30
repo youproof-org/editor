@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import yaml from 'js-yaml';
-import { entityLabelCases, type EntityLabelRegistry } from '@youproof.org/content-model';
+import { labelCases, type LabelRegistry } from '@youproof.org/content-model';
 import { readDisplayTemplateCollection, type DisplayTemplateCollection } from '@youproof.org/display-templates';
 
 export const DISPLAY_TEMPLATES_DIR = 'display-templates';
@@ -28,7 +28,7 @@ export interface DisplayTemplates {
 export function readDisplayTemplates(
   contentRoot: string,
   locale: string,
-  registry: EntityLabelRegistry | null,
+  registry: LabelRegistry | null,
   locales: readonly string[],
 ): DisplayTemplates {
   const file = displayTemplatesFile(contentRoot, locale);
@@ -36,7 +36,7 @@ export function readDisplayTemplates(
     ({ locale, file, collection, errors });
   if (!fs.existsSync(file)) return result({}, []);
   if (!registry) {
-    return result({}, ['not read, because the entity label registry it is checked against is unavailable']);
+    return result({}, ['not read, because the label registry it is checked against is unavailable']);
   }
   let raw: unknown;
   try {
@@ -44,7 +44,7 @@ export function readDisplayTemplates(
   } catch (err) {
     return result({}, [(err as Error).message]);
   }
-  const cases = Object.fromEntries(locales.map((l) => [l, entityLabelCases(registry, l)]));
+  const cases = Object.fromEntries(locales.map((l) => [l, labelCases(registry, l)]));
   const { collection, errors } = readDisplayTemplateCollection(raw, { cases });
   return result(collection, errors);
 }

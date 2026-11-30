@@ -1,12 +1,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { localeCodes, validateEntityLabelRegistry, type EntityLabelRegistry } from '@youproof.org/content-model';
+import { localeCodes, validateLabelRegistry, type LabelRegistry } from '@youproof.org/content-model';
 
 export const SERVICES_ROOT_SETTING  = 'youproof.servicesRoot';
 export const DEFAULT_LOCALE_SETTING = 'youproof.defaultLocale';
 
-export const LOCALES_FILE       = path.join('apps', 'website', 'lib', 'i18n', 'locales.json');
-export const ENTITY_LABELS_FILE = path.join('apps', 'website', 'lib', 'i18n', 'entity-labels.json');
+export const LOCALES_FILE = path.join('apps', 'website', 'lib', 'i18n', 'locales.json');
+export const LABELS_FILE = path.join('apps', 'website', 'lib', 'i18n', 'labels.json');
 
 export class ServicesDataError extends Error {}
 
@@ -64,23 +64,23 @@ const SHOWN_REGISTRY_ERRORS = 5;
  * The whole registry, cases included, checked by the same rules as the site build,
  * so the editor never offers a label the build would reject.
  */
-export function readEntityLabels(servicesRoot: string, locales: readonly string[]): EntityLabelRegistry {
-  const data = readJson(servicesRoot, ENTITY_LABELS_FILE);
+export function readLabelRegistry(servicesRoot: string, locales: readonly string[]): LabelRegistry {
+  const data = readJson(servicesRoot, LABELS_FILE);
   const invalid = (problems: string[]): never => {
     const shown = problems.slice(0, SHOWN_REGISTRY_ERRORS).join('; ');
     const more = problems.length > SHOWN_REGISTRY_ERRORS ? ` (and ${problems.length - SHOWN_REGISTRY_ERRORS} more)` : '';
     throw new ServicesDataError(
-      `${path.join(servicesRoot, ENTITY_LABELS_FILE)} is not a valid entity label registry: ${shown}${more}. ` +
+      `${path.join(servicesRoot, LABELS_FILE)} is not a valid label registry: ${shown}${more}. ` +
         `Point ${SERVICES_ROOT_SETTING} at a services checkout.`,
     );
   };
   if (!isRecord(data)) return invalid(['not an object']);
   const notObjects = Object.entries(data).filter(([, entry]) => !isRecord(entry)).map(([locale]) => `${locale}: not an object`);
   if (notObjects.length > 0) return invalid(notObjects);
-  const registry = data as unknown as EntityLabelRegistry;
+  const registry = data as unknown as LabelRegistry;
   let problems: string[];
   try {
-    problems = validateEntityLabelRegistry(registry, locales);
+    problems = validateLabelRegistry(registry, locales);
   } catch (err) {
     problems = [(err as Error).message];
   }
@@ -91,16 +91,16 @@ export function readEntityLabels(servicesRoot: string, locales: readonly string[
 export interface ServicesData {
   root: string;
   localeConfig: LocaleConfig;
-  entityLabels: EntityLabelRegistry | null;
-  entityLabelsError?: string;
+  labelRegistry: LabelRegistry | null;
+  labelRegistryError?: string;
 }
 
 export function readServicesData(servicesRoot: string, configuredDefaultLocale?: string): ServicesData {
   const localeConfig = readLocaleConfig(servicesRoot, configuredDefaultLocale);
   try {
-    return { root: servicesRoot, localeConfig, entityLabels: readEntityLabels(servicesRoot, localeConfig.locales) };
+    return { root: servicesRoot, localeConfig, labelRegistry: readLabelRegistry(servicesRoot, localeConfig.locales) };
   } catch (err) {
     if (!(err instanceof ServicesDataError)) throw err;
-    return { root: servicesRoot, localeConfig, entityLabels: null, entityLabelsError: err.message };
+    return { root: servicesRoot, localeConfig, labelRegistry: null, labelRegistryError: err.message };
   }
 }

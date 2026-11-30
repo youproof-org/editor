@@ -116,10 +116,10 @@ function withLiteralBlocks(dumped: string, literals: string[]): string {
 // untouched by reorderYamlKeys, so their `meta`/`excerpt` keep their authored
 // position; add an entry when the editor gains a UI for those types.
 const CANONICAL_ORDER: Record<string, string[]> = {
-  definition: ['type', 'name', 'slug', 'locale', 'title', 'label', 'remarks', 'terms', 'references', 'body'],
-  theorem:    ['type', 'name', 'slug', 'locale', 'title', 'label', 'proofs', 'remarks', 'terms', 'references', 'body'],
+  definition: ['type', 'name', 'slug', 'locale', 'title', 'label', 'claim-label', 'remarks', 'terms', 'references', 'body'],
+  theorem:    ['type', 'name', 'slug', 'locale', 'title', 'label', 'claim-label', 'proofs', 'remarks', 'terms', 'references', 'body'],
   proof:      ['type', 'name', 'locale', 'title', 'label', 'remarks', 'terms', 'references', 'body'],
-  remark:     ['type', 'name', 'locale', 'title', 'label', 'terms', 'references', 'body'],
+  remark:     ['type', 'name', 'locale', 'title', 'label', 'claim-label', 'terms', 'references', 'body'],
   section:    ['type', 'name', 'slug', 'locale', 'title', 'references', 'body'],
   part:       ['type', 'name', 'slug', 'locale', 'title', 'chapters'],
   chapter:    ['type', 'name', 'slug', 'locale', 'title', 'excerpt', 'published-at', 'legacy-path',

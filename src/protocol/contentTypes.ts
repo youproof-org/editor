@@ -40,10 +40,10 @@ export type GetReferenceChoicesResponse = ReferenceChoices;
 
 interface SaveObjectBase { id: string; }
 
-export interface SaveDefinitionObjectRequest extends SaveObjectBase { entityType: 'definition'; body: ContentBlock[]; terms: ContentTerm[]; label?: string; }
-export interface SaveTheoremObjectRequest    extends SaveObjectBase { entityType: 'theorem';    body: ContentBlock[]; terms: ContentTerm[]; label?: string; }
+export interface SaveDefinitionObjectRequest extends SaveObjectBase { entityType: 'definition'; body: ContentBlock[]; terms: ContentTerm[]; label?: string; claimLabel?: string; }
+export interface SaveTheoremObjectRequest    extends SaveObjectBase { entityType: 'theorem';    body: ContentBlock[]; terms: ContentTerm[]; label?: string; claimLabel?: string; }
 export interface SaveProofObjectRequest      extends SaveObjectBase { entityType: 'proof';      body: ContentBlock[]; label?: string; }
-export interface SaveRemarkObjectRequest     extends SaveObjectBase { entityType: 'remark';     body: ContentBlock[]; terms: ContentTerm[]; label?: string; }
+export interface SaveRemarkObjectRequest     extends SaveObjectBase { entityType: 'remark';     body: ContentBlock[]; terms: ContentTerm[]; label?: string; claimLabel?: string; }
 export interface SaveSectionObjectRequest    extends SaveObjectBase { entityType: 'section';    body: ContentBlock[]; }
 export interface SaveChapterObjectRequest    extends SaveObjectBase {
   entityType: 'chapter';
@@ -180,11 +180,13 @@ interface ContentEntityLabelFields {
   labelVariants?: EntityTypeLabels; labelRegistryError?: string;
 }
 
-export interface ContentDefinitionData extends ContentObjectBase, ContentEntityLabelFields {
+interface ContentClaimLabelFields { claimLabel?: string; claimLabelVariants?: EntityTypeLabels; }
+
+export interface ContentDefinitionData extends ContentObjectBase, ContentEntityLabelFields, ContentClaimLabelFields {
   type: 'definition'; namespacePath: string;
   terms: ContentTerm[]; body: ContentBlock[];
 }
-export interface ContentTheoremData extends ContentObjectBase, ContentEntityLabelFields {
+export interface ContentTheoremData extends ContentObjectBase, ContentEntityLabelFields, ContentClaimLabelFields {
   type: 'theorem'; namespacePath: string;
   terms: ContentTerm[]; body: ContentBlock[];
 }
@@ -192,7 +194,7 @@ export interface ContentProofData extends ContentObjectBase, ContentEntityLabelF
   type: 'proof'; namespacePath: string;
   body: ContentBlock[];
 }
-export interface ContentRemarkData extends ContentObjectBase, ContentEntityLabelFields {
+export interface ContentRemarkData extends ContentObjectBase, ContentEntityLabelFields, ContentClaimLabelFields {
   type: 'remark'; namespacePath: string;
   terms: ContentTerm[]; body: ContentBlock[];
 }

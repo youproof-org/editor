@@ -47,10 +47,10 @@ function load() {
   const site = JSON.parse(readFileSync(siteReferences, 'utf8'))
   const content = loadContent(path.resolve(contentDir), locale)
   const services = readServicesData(servicesDir)
-  const templates = readDisplayTemplates(path.resolve(contentDir), locale, services.entityLabels, services.localeConfig.locales)
+  const templates = readDisplayTemplates(path.resolve(contentDir), locale, services.labelRegistry, services.localeConfig.locales)
   assert.deepEqual(templates.errors, [])
   const numbering = numberContent(content)
-  const resolution = { numbering, templates: templates.collection, labels: services.entityLabels }
+  const resolution = { numbering, templates: templates.collection, registry: services.labelRegistry }
 
   const owners = []
   for (const book of content.books) {
