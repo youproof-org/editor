@@ -104,6 +104,8 @@ export interface DisplayTemplateChoice {
   groupBy?: 'label' | 'parent' | 'type';
   /** Uses in the loaded content, by the kinds of an item's targets, sorted and joined by '+'. */
   uses: Record<string, number>;
+  /** The case keys it reads from `target.label`, which a term's variant must define for it to render. */
+  labelCases: string[];
 }
 
 export type ReferenceTargetKind = 'chapter' | 'section' | 'definition' | 'theorem' | 'proof' | 'remark' | 'claim' | 'term';
@@ -126,11 +128,25 @@ export interface ReferenceTargetChoice {
   position?: number;
   /** What it shares with the other targets of a group, for each `group-by`. */
   groups: { type?: string; parent?: string; label?: string };
-  synonyms?: string[];
-  /** For a term: the link texts the loaded references use for it, most used first. */
-  texts?: { text: string; uses: number }[];
+  /** For a term: the model id of the entity that defines it, whose panel edits its variants. */
+  ownerId?: string;
+  /** For a term: the key of its default variant. */
+  defaultVariant?: string;
+  /** For a term: its variants, in file order. */
+  variants?: TermVariantChoice[];
   /** Why its number can't be trusted, when missing content could change it. */
   problem?: string;
+}
+
+/** A term's variant as the reference popup offers it. */
+export interface TermVariantChoice {
+  key: string;
+  canonical: string;
+  synonym?: boolean;
+  /** The case keys it defines. */
+  cases: string[];
+  /** The `display` items in the loaded content that render it. */
+  uses: number;
 }
 
 export interface ReferenceChoices {
@@ -222,3 +238,23 @@ export interface ContentSectionData extends ContentObjectBase {
 export type ContentObjectData =
   | ContentDefinitionData | ContentTheoremData | ContentProofData | ContentRemarkData
   | ContentChapterData | ContentSectionData;
+
+// ─── Term popup ───────────────────────────────────────────────────────────────
+
+/** What the term popup of the panel `id` needs from the host: the locale's case keys and how the loaded references use its terms. */
+export interface GetTermPopupDataRequest { id: string; }
+
+/** How many references in the loaded content name a term: in all, from files other than the term's own, and per variant key. */
+export interface TermReferenceCount {
+  total: number;
+  otherFiles: number;
+  /** An item without `variant` counts for the term's default variant. */
+  variants: Record<string, number>;
+}
+
+export interface GetTermPopupDataResponse {
+  /** The case keys the panel's locale declares in the label registry; empty when the registry couldn't be read. */
+  cases: string[];
+  /** By the id of each term the panel's file defines as it was loaded or last saved. */
+  references: Record<string, TermReferenceCount>;
+}

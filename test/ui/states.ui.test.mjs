@@ -10,6 +10,7 @@ import { clickAt, fieldWith, pause, save, tokenTexts, touchAndSave } from './hel
 after(closeBrowser)
 const fresh = async (t) => { const session = await openSession(); t.after(() => session.close()); return session }
 const TEMPLATES = 'display-templates/display-templates.hu.yaml'
+const ARTICLES = 'rulesets/definite-articles.hu.yaml'
 const errorTokens = (scope) => scope.locator('.cm-yp-ref-error').evaluateAll((els) => els.map((el) => [el.innerText, el.dataset.tip]))
 
 test('a reference in a formula\'s content, inside $...$, or with a damaged payload shows as an error with the reason', async (t) => {
@@ -50,6 +51,21 @@ test('a broken templates file shows its problem in a pop-up and in the reference
   s.write(TEMPLATES, 'the-index-label: [unclosed\n')
   await waitFor(() => s.errors.some((message) => /display-templates\.hu\.yaml/.test(message)))
   s.write(TEMPLATES, good)
+  await waitFor(async () => (await errorTokens(page)).length === 0)
+  assert.equal((await tokenTexts(page))[3], 'az [1.2. Tétel]')
+})
+
+test('a changed ruleset file changes the articles in the open panel, and a broken one shows a pop-up and errors in the references', async (t) => {
+  const s = await fresh(t)
+  const page = await s.open('Prímek')
+  const good = s.read(ARTICLES)
+  assert.equal((await tokenTexts(page))[3], 'az [1.2. Tétel]')
+  s.write(ARTICLES, '- { if: always, then: the }\n')
+  await waitFor(async () => (await tokenTexts(page))[3] === 'the [1.2. Tétel]')
+  s.write(ARTICLES, '- [unclosed\n')
+  await waitFor(() => s.errors.some((message) => /definite-articles\.hu\.yaml/.test(message)))
+  await waitFor(async () => (await errorTokens(page)).some(([, reason]) => /'definite-articles' ruleset/.test(reason)))
+  s.write(ARTICLES, good)
   await waitFor(async () => (await errorTokens(page)).length === 0)
   assert.equal((await tokenTexts(page))[3], 'az [1.2. Tétel]')
 })

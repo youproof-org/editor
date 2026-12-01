@@ -8,7 +8,6 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import Module from 'node:module'
-import { createRequire } from 'node:module'
 import yaml from 'js-yaml'
 
 const realLoad = Module._load
@@ -18,10 +17,8 @@ Module._load = function (request, ...rest) {
 }
 
 const {
-  loadContent, saveFromModel, serializeTerms, updateModelTerms, registerHandlers, termsYaml,
+  loadContent, saveFromModel, serializeTerms, updateModelTerms, registerHandlers, termsYaml, countTermReferences,
 } = await import('../out/test/host.js')
-const require = createRequire(import.meta.url)
-const { withCanonical, withSynonyms } = require('../out/test/webview.js')
 
 const DEF = path.join('knowledge-base', 'proba', 'definitions', 'kongruencia.yaml')
 const PROOF = path.join('knowledge-base', 'proba', 'proofs', 'bizonyitas.yaml')
@@ -215,29 +212,22 @@ test('removing the last term of a proof removes its terms map', () => {
   assert.ok(!('terms' in yaml.load(read(root, PROOF))))
 })
 
-const term = (variants, def) => ({ id: 'i', name: 'n', slug: '', display: '', default: def, variants })
-
-test('the panel\'s canonical field edits the default variant, whose key follows the word while it is derived', () => {
-  const fresh = withCanonical(term({}, ''), 'p')
-  assert.deepEqual([fresh.default, fresh.variants], ['p', { p: { canonical: 'p' } }])
-  const typed = withCanonical(fresh, 'prím')
-  assert.deepEqual([typed.default, typed.variants], ['prim', { prim: { canonical: 'prím' } }])
-  const handKeyed = withCanonical(term({ fo: { canonical: 'prím', cases: { acc: { base: 'prím', suffix: 'et' } } } }, 'fo'), 'prímszám')
-  assert.deepEqual([handKeyed.default, handKeyed.variants], ['fo', { fo: { canonical: 'prímszám', cases: { acc: { base: 'prím', suffix: 'et' } } } }])
-})
-
-test('the panel\'s synonym list keeps the variants it still names, adds new ones and keeps their place', () => {
-  const start = term({
-    prim: { canonical: 'prím' },
-    'primszam': { canonical: 'prímszám', synonym: true, cases: { acc: { base: 'prímszám', suffix: 'ot' } } },
-    primseg: { canonical: 'prímség' },
-  }, 'prim')
-  const added = withSynonyms(start, ['prímszám', 'törzsszám'])
-  assert.deepEqual(Object.keys(added.variants), ['prim', 'primszam', 'torzsszam', 'primseg'])
-  assert.deepEqual(added.variants.torzsszam, { canonical: 'törzsszám', synonym: true })
-  assert.deepEqual(added.variants.primszam.cases, { acc: { base: 'prímszám', suffix: 'ot' } })
-  const removed = withSynonyms(added, ['törzsszám'])
-  assert.deepEqual(Object.keys(removed.variants), ['prim', 'torzsszam', 'primseg'])
-  const first = withSynonyms(term({ prim: { canonical: 'prím' }, primseg: { canonical: 'prímség' } }, 'prim'), ['prímszám'])
-  assert.deepEqual(Object.keys(first.variants), ['prim', 'primszam', 'primseg'], 'the first synonym goes after the default variant')
+test('the term popup counts the loaded references that name each term and variant, and those from other files', () => {
+  const root = fixture()
+  const target = 'definitions.kongruencia.terms.congruence-of-integers'
+  writeFileSync(path.join(root, 'knowledge-base/proba/theorems/tetel.yaml'),
+    'type: theorem\nname: tetel\nslug: tetel\nlocale: hu\nproofs:\n  - bizonyitas\nreferences:\n' +
+    `  - { display: term-label, variant: kongruencia, target: ${target} }\n` +
+    `  - { text: '[kongruenciá]t', target: ${target} }\n` +
+    'body:\n  - type: narrative\n    content: Lásd [0] és [1].\n')
+  const def = readFileSync(path.join(root, DEF), 'utf8')
+  writeFileSync(path.join(root, DEF), def.replace('body:\n', `references:\n  - { display: term-label, variant: kongruencia, target: ${target} }\nbody:\n`)
+    .replace('fogalma.', 'fogalma, [0].'))
+  const content = loadContent(root, 'hu')
+  const { id, obj } = node(content, root, DEF)
+  const counts = countTermReferences(content, id)
+  assert.deepEqual(counts[obj.terms[0].id], {
+    total: 3, otherFiles: 2, variants: { kongruencia: 2, 'egesz-szamok-kozotti-kongruencia': 1 },
+  })
+  assert.deepEqual(countTermReferences(content, node(content, root, PROOF).id), {}, 'a proof without terms has none to count')
 })

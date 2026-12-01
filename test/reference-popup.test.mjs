@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url)
 const {
   searchReferenceTargets, candidateTemplates, filterTemplates, draftProblem, textModeProblem, buildReferenceItem,
   draftFromItem, leavesItemUnchanged, textFromSegments, targetGroups, choicesByPath, draftTarget, orderedTargets,
-  canReorder, kindsKey,
+  canReorder, kindsKey, termTemplateRows, initialTermTemplate, missingCases, draftVariant, variantKey, addTermFormRequest,
 } = require('../out/test/webview.js')
 
 const realLoad = Module._load
@@ -26,45 +26,65 @@ const host = await import('../out/test/host.js')
 const chapter = (n, title, position) => ({
   path: `books.b.chapters.c${n}`, kind: 'chapter', id: `c${n}`, label: `${n}.`, title, position, groups: { type: 'chapter' },
 })
+const template = (name, targets, uses, labelCases = [], list = {}) => ({
+  name, targets, count: { min: 1, max: 1 }, list: false, order: 'sorted', uses, labelCases, ...list,
+})
+const variant = (key, canonical, cases, uses, synonym) => ({ key, canonical, ...(synonym ? { synonym } : {}), cases, uses })
 const CHOICES = {
   templates: [
-    { name: 'index-label', targets: ['definition', 'theorem'], count: { min: 1, max: 1 }, list: false, order: 'sorted', uses: { theorem: 3, definition: 9 } },
-    { name: 'the-index-label', targets: ['definition', 'theorem'], count: { min: 1, max: 1 }, list: false, order: 'sorted', uses: { theorem: 20 } },
-    { name: 'the-index-chapter', targets: ['chapter'], count: { min: 1, max: 1 }, list: false, order: 'sorted', uses: { chapter: 5 } },
-    { name: 'claim-point', targets: ['claim'], count: { min: 1, max: 1 }, list: false, order: 'sorted', uses: {} },
-    { name: 'claim-statement', targets: ['claim'], count: { min: 1, max: 1 }, list: false, order: 'sorted', uses: {} },
-    { name: 'indexes-chapter', targets: ['chapter'], count: { min: 2 }, list: true, order: 'sorted', uses: { chapter: 2 } },
-    { name: 'chapters-authored', targets: ['chapter'], count: { min: 2, max: 3 }, list: true, order: 'authored', uses: {} },
-    { name: 'each-label', targets: ['definition', 'theorem'], count: { min: 2 }, list: true, order: 'sorted', groupBy: 'label', uses: { 'definition+theorem': 4 } },
+    { name: 'index-label', targets: ['definition', 'theorem'], count: { min: 1, max: 1 }, list: false, order: 'sorted', uses: { theorem: 3, definition: 9 }, labelCases: [] },
+    { name: 'the-index-label', targets: ['definition', 'theorem'], count: { min: 1, max: 1 }, list: false, order: 'sorted', uses: { theorem: 20 }, labelCases: [] },
+    { name: 'the-index-chapter', targets: ['chapter'], count: { min: 1, max: 1 }, list: false, order: 'sorted', uses: { chapter: 5 }, labelCases: [] },
+    { name: 'claim-point', targets: ['claim'], count: { min: 1, max: 1 }, list: false, order: 'sorted', uses: {}, labelCases: [] },
+    { name: 'claim-statement', targets: ['claim'], count: { min: 1, max: 1 }, list: false, order: 'sorted', uses: {}, labelCases: [] },
+    { name: 'indexes-chapter', targets: ['chapter'], count: { min: 2 }, list: true, order: 'sorted', uses: { chapter: 2 }, labelCases: [] },
+    { name: 'chapters-authored', targets: ['chapter'], count: { min: 2, max: 3 }, list: true, order: 'authored', uses: {}, labelCases: [] },
+    { name: 'each-label', targets: ['definition', 'theorem'], count: { min: 2 }, list: true, order: 'sorted', groupBy: 'label', uses: { 'definition+theorem': 4 }, labelCases: [] },
+    template('the-term-label', ['term'], { term: 40 }),
+    template('term-label-ins', ['term'], { term: 90 }, ['ins']),
+    template('term-label', ['term'], { term: 30 }),
+    template('term-label-acc', ['term'], { term: 60 }, ['acc']),
   ],
   targets: [
     chapter(23, 'Alice és Bob prímszámok után nyomoz', 1),
     { path: 'definitions.d', kind: 'definition', id: 'd', label: '23.9. Definíció', labelName: 'Definíció', title: 'Miller-Rabin-tanú', position: 2, groups: { type: 'definition', label: 'definition:definition' } },
     { path: 'definitions.p', kind: 'definition', id: 'p', label: '16.13. Definíció', labelName: 'Definíció', title: 'Prímtulajdonságú elem', position: 3, groups: { type: 'definition', label: 'definition:definition' } },
     {
-      path: 'definitions.p.terms.prime', kind: 'term', id: 'pt', label: 'prímtulajdonságú elem', owner: '16.13. Definíció', synonyms: ['prím'],
-      texts: [{ text: 'prím', uses: 172 }, { text: 'prímszám', uses: 87 }, { text: 'prímtulajdonságú', uses: 19 }], position: 4, groups: { type: 'term' },
+      path: 'definitions.p.terms.prime', kind: 'term', id: 'pt', label: 'prímtulajdonságú elem', owner: '16.13. Definíció', ownerId: 'p',
+      defaultVariant: 'primtulajdonsagu-elem',
+      variants: [
+        variant('primtulajdonsagu-elem', 'prímtulajdonságú elem', ['acc'], 4),
+        variant('prim', 'prím', ['acc', 'ins'], 172, true),
+        variant('primtulajdonsagu', 'prímtulajdonságú', [], 19),
+        variant('primszam', 'prímszám', ['acc'], 87),
+      ],
+      position: 4, groups: { type: 'term' },
     },
     { path: 'theorems.t', kind: 'theorem', id: 't', label: '23.10. Tétel', labelName: 'Tétel', title: 'Prímszámok tanúi', position: 5, groups: { type: 'theorem', label: 'theorem:theorem' } },
     { path: 'theorems.t.claims.c', kind: 'claim', id: 'tc', label: '3.', owner: '23.10. Tétel', position: 6, groups: { type: 'claim', parent: 'theorems.t' } },
     chapter(24, 'Alice és Bob komolyabb fegyverekhez nyúl', 7),
     { path: 'theorems.u', kind: 'theorem', id: 'u', label: '24.16. Tétel', labelName: 'Tétel', title: 'A Miller-Rabin-nemtanúk', position: 8, groups: { type: 'theorem', label: 'theorem:theorem' } },
-    { path: 'definitions.q.terms.composite', kind: 'term', id: 'q', label: 'összetett szám', texts: [{ text: 'összetett', uses: 3 }], groups: { type: 'term' } },
+    {
+      path: 'definitions.q.terms.composite', kind: 'term', id: 'qt', label: 'összetett szám', ownerId: 'q', defaultVariant: 'osszetett-szam',
+      variants: [variant('osszetett-szam', 'összetett szám', [], 0), variant('osszetett', 'összetett', [], 3)], groups: { type: 'term' },
+    },
   ],
 }
 const byPath = choicesByPath(CHOICES)
 const t = (p) => draftTarget(p, byPath)
 const names = (templates) => templates.map((template) => template.name)
-const shown = (hits) => hits.map((hit) => (hit.kind === 'term' ? `${hit.text} -> ${hit.target.path}`
+const shown = (hits) => hits.map((hit) => (hit.kind === 'term' ? `${hit.variant.canonical} -> ${hit.target.path}`
   : hit.kind === 'target' ? hit.target.path : hit.kind === 'url' ? `url ${hit.url}` : hit.kind === 'path' ? `path ${hit.path}` : 'self'))
 
-test('a word finds the link texts other references use for a term, most used first, then the term by its forms', () => {
+test('a word finds the term variants it starts, the most used by references first, and a hit selects the term and the variant', () => {
   assert.deepEqual(shown(searchReferenceTargets(CHOICES, 'prím')).slice(0, 4), [
     'prím -> definitions.p.terms.prime',
     'prímszám -> definitions.p.terms.prime',
     'prímtulajdonságú -> definitions.p.terms.prime',
     'prímtulajdonságú elem -> definitions.p.terms.prime',
   ])
+  const [hit] = searchReferenceTargets(CHOICES, 'prím')
+  assert.deepEqual([hit.kind, hit.target.path, hit.variant.key], ['term', 'definitions.p.terms.prime', 'prim'])
   assert.deepEqual(shown(searchReferenceTargets(CHOICES, 'Primsz')), [
     'prímszám -> definitions.p.terms.prime', 'books.b.chapters.c23', 'theorems.t',
   ], 'case and accents fold; then the titles with a word that starts with it, in reading order')
@@ -147,6 +167,61 @@ test('the item has display or text first, then target for one and targets for se
   assert.deepEqual(unembedded.map((x) => x.path), ['theorems.u', 'definitions.q.terms.composite', 'https://x.org'])
 })
 
+const PRIME = 'definitions.p.terms.prime'
+const prime = byPath.get(PRIME)
+const termRows = (variantKeyName) => termTemplateRows(CHOICES.templates, t(PRIME), draftVariant(prime, variantKeyName))
+  .map(({ template, missing }) => (missing.length > 0 ? `${template.name} (no ${missing.join(', ')})` : template.name))
+
+test('a term\'s templates are rendered for its variant: those it can render, most used first, then those reading a case it lacks', () => {
+  assert.deepEqual(termRows('prim'), ['term-label-ins', 'term-label-acc', 'the-term-label', 'term-label'])
+  assert.deepEqual(termRows(undefined), ['term-label-acc', 'the-term-label', 'term-label', 'term-label-ins (no ins)'], 'the default variant')
+  assert.deepEqual(termRows('primtulajdonsagu'), ['the-term-label', 'term-label', 'term-label-ins (no ins)', 'term-label-acc (no acc)'])
+  assert.deepEqual(missingCases(CHOICES.templates.find((x) => x.name === 'term-label-acc'), draftVariant(prime, 'primtulajdonsagu')), ['acc'])
+  assert.equal(draftVariant(prime, 'nincs'), undefined)
+})
+
+test('the bare word is preselected, or the first template the variant renders when there is no bare one', () => {
+  const rows = termTemplateRows(CHOICES.templates, t(PRIME), draftVariant(prime, 'prim'))
+  assert.equal(initialTermTemplate(rows), 'term-label')
+  assert.equal(initialTermTemplate(rows.filter((row) => row.template.name !== 'term-label')), 'term-label-ins')
+  assert.equal(initialTermTemplate(rows.filter((row) => row.missing.length > 0)), undefined)
+})
+
+test('a template reading a case the variant lacks, or a variant the term lacks, can\'t be confirmed', () => {
+  const draft = { mode: 'template', display: 'term-label-ins', text: '', targets: [t(PRIME)] }
+  assert.equal(draftProblem(draft, CHOICES.templates, byPath), "term 'definitions.p.terms.prime' has no case 'ins' in its variant 'primtulajdonsagu-elem'")
+  assert.equal(draftProblem({ ...draft, variant: 'prim' }, CHOICES.templates, byPath), undefined)
+  assert.equal(draftProblem({ ...draft, variant: 'nincs' }, CHOICES.templates, byPath), "term 'definitions.p.terms.prime' has no variant 'nincs'")
+  assert.equal(draftProblem({ ...draft, mode: 'text', text: 'prím' }, CHOICES.templates, byPath), undefined, 'Text mode has no variant')
+})
+
+test('the item names the variant after display, and leaves it out for the default and in Text mode', () => {
+  assert.equal(variantKey(prime, 'primtulajdonsagu-elem'), undefined)
+  assert.equal(variantKey(prime, 'prim'), 'prim')
+  const draft = { mode: 'template', display: 'term-label-acc', variant: 'prim', text: '', targets: [t(PRIME)] }
+  assert.deepEqual(Object.entries(buildReferenceItem(draft, CHOICES.templates)), [['display', 'term-label-acc'], ['variant', 'prim'], ['target', PRIME]])
+  const { variant: _default, ...byDefault } = draft
+  assert.deepEqual(Object.entries(buildReferenceItem(byDefault, CHOICES.templates)), [['display', 'term-label-acc'], ['target', PRIME]])
+  assert.deepEqual(buildReferenceItem({ ...draft, mode: 'text', text: '[prím]et' }, CHOICES.templates), { text: '[prím]et', target: PRIME })
+  const collection = Object.fromEntries(CHOICES.templates.map((c) => [c.name, c.list
+    ? { kind: 'list', name: c.name, targets: c.targets, list: { count: c.count } }
+    : { kind: 'single', name: c.name, targets: c.targets, template: '[x]' }]))
+  const { errors } = host.readReferences([buildReferenceItem(draft, CHOICES.templates)], { locale: 'xx', templates: { xx: collection }, texts: ['[0]'] })
+  assert.deepEqual(errors, [], 'the site build\'s reader accepts it')
+  const item = buildReferenceItem(draft, CHOICES.templates)
+  assert.deepEqual(draftFromItem(item, byPath), draft)
+  assert.equal(leavesItemUnchanged(item, draft, CHOICES.templates), true)
+  assert.equal(leavesItemUnchanged(item, { ...draft, variant: 'primszam' }, CHOICES.templates), false)
+})
+
+test('adding a missing form asks for the term, its variant and the case, and opens the defining entity first when it is another one', () => {
+  assert.deepEqual(addTermFormRequest(prime, 'prim', 'ins', 'p'), {
+    request: { termId: 'pt', termPath: PRIME, ownerId: 'p', variant: 'prim', caseKey: 'ins' },
+    openOwnerFirst: false,
+  })
+  assert.equal(addTermFormRequest(prime, 'prim', 'ins', 'd').openOwnerFirst, true)
+})
+
 test('an edit that changes nothing leaves the item as it is, even with its targets out of reading order', () => {
   const item = { targets: ['books.b.chapters.c24', 'books.b.chapters.c23'], display: 'indexes-chapter' }
   const draft = draftFromItem(item, byPath)
@@ -189,8 +264,8 @@ test('on the real content, prím, prímsz and 24.16 find what authors cite', { s
   const content = host.loadContent(root, 'hu', 'hu', templates)
   const choices = host.buildReferenceChoices(content, { numbering: host.numberContent(content), templates, registry: services.labelRegistry })
   const first = (query) => searchReferenceTargets(choices, query)[0]
-  assert.deepEqual([first('prím').text, first('prím').target.path], ['prím', 'definitions.primtulajdonsagu-elem.terms.prime'])
-  assert.equal(first('prímsz').text, 'prímszám')
+  assert.deepEqual([first('prím').variant.canonical, first('prím').target.path], ['prím', 'definitions.primtulajdonsagu-elem.terms.prime'])
+  assert.equal(first('prímsz').variant.canonical, 'prímszám')
   assert.deepEqual([first('24.16').target.kind, first('24.16').target.label], ['theorem', '24.16. Tétel'])
   const theorem = draftTarget(first('24.16').target.path, choicesByPath(choices))
   assert.equal(candidateTemplates(choices.templates, [theorem])[0].name, 'the-index-label')
@@ -272,8 +347,8 @@ test('[ with a selection searches for the selected words and replaces them, unle
   assert.deepEqual(referenceTriggerAt('egy\nkettő', { from: 1, to: 6, head: 6 }, true), { from: 6, to: 6, query: '' })
 })
 
-test('a second [ in an empty search box makes a term marker where the field can hold one, is ignored elsewhere, and searches after a word', () => {
-  assert.equal(secondBracketAction('', true), 'term-marker')
+test('a second [ in an empty search box opens the term popup where the field can hold a term, is ignored elsewhere, and searches after a word', () => {
+  assert.equal(secondBracketAction('', true), 'term-popup')
   assert.equal(secondBracketAction('', false), 'ignore')
   assert.equal(secondBracketAction('prím', true), 'search')
 })

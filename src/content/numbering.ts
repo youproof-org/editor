@@ -4,7 +4,7 @@ import {
   type RefTarget as PathOrUrlTarget,
 } from '@youproof.org/content-model';
 import {
-  resolveReference, type DisplayTemplateCollection, type ReferenceDisplay, type ReferenceItem,
+  resolveReference, type DisplayTemplateCollection, type LocaleRulesets, type ReferenceDisplay, type ReferenceItem,
 } from '@youproof.org/display-templates';
 import type {
   ContentBlock, Definition, LoadedContent, LoadProblem, Namespace, Proof, Remark,
@@ -211,6 +211,8 @@ export interface ReferenceResolution {
   numbering: ContentNumbering;
   /** The file's locale's display template collection. */
   templates: DisplayTemplateCollection | undefined;
+  /** The file's locale's rulesets, which built-ins such as `the()` apply. */
+  rulesets: LocaleRulesets | undefined;
   registry: LabelRegistry;
 }
 
@@ -226,7 +228,11 @@ export function resolveEditorReference(item: ReferenceItem, locale: string, reso
     }
   }
   return resolveReference(item, {
-    locale, templates: resolution.templates, content: resolution.numbering.index, registry: resolution.registry,
+    locale,
+    templates: resolution.templates,
+    rulesets: resolution.rulesets,
+    content: resolution.numbering.index,
+    registry: resolution.registry,
   });
 }
 

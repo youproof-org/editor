@@ -24,7 +24,7 @@ Module._load = function (request, ...rest) {
 
 const {
   loadContent, saveFromModel, serializeBlocks, updateModelBlocks, referencesSection, referencesSectionFor,
-  fileReferenceTexts, inlineTokens, readServicesData, readDisplayTemplates,
+  fileReferenceTexts, inlineTokens, readServicesData, readDisplayTemplates, readRulesets,
   numberContent, buildReferenceChoices, parseRefTarget, encodeReferenceToken, resolveReferenceToken,
 } = await import('../out/test/host.js')
 
@@ -103,7 +103,9 @@ function choicesOf(root) {
   const services = readServicesData(servicesDir)
   const templates = templatesOf(root)
   const content = loadContent(root, locale, locale, templates)
-  const resolution = { numbering: numberContent(content), templates, registry: services.labelRegistry }
+  const rulesets = readRulesets(root, locale, services.localeConfig.locales)
+  assert.deepEqual(rulesets.errors, [])
+  const resolution = { numbering: numberContent(content), templates, rulesets: rulesets.rulesets, registry: services.labelRegistry }
   return { content, resolution, choices: buildReferenceChoices(content, resolution) }
 }
 
@@ -135,20 +137,27 @@ test('the reference popup offers every target the real references use, under the
   assert.deepEqual(misnamed, [])
 })
 
-test('every template the popup offers for a single real target renders it', { skip }, (t) => {
+const RULESET_EMPTY_STRING = /no rule of the 'definite-articles' ruleset for '[^']+' matches ''/
+
+test('every template the popup offers for a single real target renders it, apart from the article of an unnumbered parent, which the popup shows disabled', { skip }, (t) => {
   const { resolution, choices } = choicesOf(path.resolve(contentDir))
   const failures = []
+  const disabled = []
   let rendered = 0
   for (const target of choices.targets) {
     if (target.problem) continue
     for (const template of choices.templates) {
       if (!template.targets.includes(target.kind) || template.count.min > 1) continue
+      const variant = target.variants?.find((v) => v.key === target.defaultVariant)
+      if (variant && template.labelCases.some((key) => !variant.cases.includes(key))) continue
       const payload = encodeReferenceToken({ display: template.name, target: target.path }).slice(2, -1)
       const display = resolveReferenceToken(payload, locale, resolution)
       rendered++
-      if (display.error) failures.push(`${template.name} on ${target.path}: ${display.error}`)
+      if (!display.error) continue
+      const unnumberedParent = target.kind === 'claim' && template.name.startsWith('the-parent-index-') && RULESET_EMPTY_STRING.test(display.error)
+      ;(unnumberedParent ? disabled : failures).push(`${template.name} on ${target.path}: ${display.error}`)
     }
   }
-  t.diagnostic(`${rendered} previews rendered`)
+  t.diagnostic(`${rendered} previews rendered, ${disabled.length} disabled for a claim whose parent has no number`)
   assert.deepEqual(failures.slice(0, 20), [])
 })

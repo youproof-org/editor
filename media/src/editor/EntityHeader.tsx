@@ -2,7 +2,7 @@ import { useClient } from '../shared/clientContext';
 import { badgeChar } from './Badge';
 import EntityLabelPicker, { EntityLabelHints, type EntityLabelProps } from './EntityLabelPicker';
 import ClaimLabelPicker, { ClaimLabelHints, type ClaimLabelProps } from './ClaimLabelPicker';
-import { useTermEditingContext } from './contexts/TermEditingContext';
+import { useLabelEditingContext } from './contexts/LabelEditingContext';
 import type { OpenContentObjectFileRequest } from '../shared/types';
 
 interface Props {
@@ -17,7 +17,7 @@ interface Props {
 
 export default function EntityHeader({ nodeId, type, title, isDirty, entityLabel, claimLabel, hasReferencesDictionary }: Props) {
   const client = useClient();
-  const { onLabelChange, onClaimLabelChange } = useTermEditingContext();
+  const { onLabelChange, onClaimLabelChange } = useLabelEditingContext();
   const badge = badgeChar(type);
   return (
     <>

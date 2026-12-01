@@ -11,8 +11,8 @@ export interface ReferencePopupRequest {
   query: string;
   /** The figure lead-in, where `[*]` is the figure's self-reference. */
   allowSelfReference: boolean;
-  /** Closes the popup and puts `[[]]` at the caret, where a field can hold a term marker. */
-  insertTermMarker?: () => void;
+  /** Closes the popup and opens the term popup at the caret, where a field can hold a term. */
+  openTermPopup?: () => void;
 }
 
 export interface ReferencePopupHost {

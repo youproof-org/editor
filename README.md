@@ -3,8 +3,8 @@ VS Code extension for editing YAML content files for youproof.org
 
 ## Settings
 
-- `youproof.contentRoot`: the content repo's `content/` directory. Absolute, or relative to the workspace root.
-- `youproof.servicesRoot`: a services checkout. The editor reads its locales from `apps/website/lib/i18n/locales.json` and the label variants and case keys from `apps/website/lib/i18n/labels.json`, which the terms' cases are checked against, at startup and on every content reload. Absolute, or relative to the workspace root. When unset, it is `<contentRoot>/../../services`, a `services` folder beside the content repo.
+- `youproof.contentRoot`: the content repo's `content/` directory. Absolute, or relative to the workspace root. The editor reads the loaded locale's display templates from `display-templates/` and its rulesets, such as the `definite-articles` that `the()` applies, from `rulesets/` under it, and reads them again when a file there changes. A file with a problem is shown in an error pop-up.
+- `youproof.servicesRoot`: a services checkout. The editor reads its locales from `apps/website/lib/i18n/locales.json` and the label variants and case keys from `apps/website/lib/i18n/labels.json`, which the terms' cases are checked against and the term popup offers, at startup and on every content reload. Absolute, or relative to the workspace root. When unset, it is `<contentRoot>/../../services`, a `services` folder beside the content repo.
 - `youproof.defaultLocale`: the locale loaded on startup. It must be one of the locales in `locales.json`; any other value is an error and no content loads. When unset, the first locale in `locales.json` is used.
 
 ## Building
@@ -17,7 +17,7 @@ The extension bundles two packages from a services checkout, `@youproof.org/cont
 - `npm run test:ui`: bundles, and runs `test/ui/*.ui.test.mjs`, which drive the real `media/editor.js` and `media/panel.js` in headless Chromium against the real extension (`out/extension.js`), with `test/ui/vscodeFake.mjs` standing in for VS Code and its editor tabs, on a copy of the small content tree in `test/ui/fixture/content`. It needs Playwright's Chromium (`npx playwright install chromium`) and takes about half a minute. With `YOUPROOF_CONTENT_DIR` set to a content checkout it also saves every real file unedited through the webview, which takes about six minutes.
 - `npm run release`: also requires the services checkout to be clean, and names its commit in the release notes.
 
-A new template or label variant reaches the editor through the content and services data it reads at runtime. A change to the packages themselves, such as a new builtin, reaches it only in a new editor build.
+A new template, ruleset or label variant reaches the editor through the content and services data it reads at runtime. A change to the packages themselves, such as a new builtin, reaches it only in a new editor build.
 
 ## CI
 

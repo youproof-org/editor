@@ -111,13 +111,12 @@ export function referenceTriggerAt(
 
 /**
  * What a `[` typed into the create popup's search box does: with nothing typed yet
- * it is the second `[` of a term marker, which closes the popup and puts `[[]]` in
- * the field where the field can hold one, and is ignored elsewhere. After a word it
- * is part of the search.
+ * it is the second `[` of a term, which switches to the term popup where the field
+ * can hold a term, and is ignored elsewhere. After a word it is part of the search.
  */
-export function secondBracketAction(query: string, canHoldTermMarker: boolean): 'term-marker' | 'ignore' | 'search' {
+export function secondBracketAction(query: string, canHoldTerm: boolean): 'term-popup' | 'ignore' | 'search' {
   if (query !== '') return 'search';
-  return canHoldTermMarker ? 'term-marker' : 'ignore';
+  return canHoldTerm ? 'term-popup' : 'ignore';
 }
 
 /** The token the caret touches, the one before it first, for opening it from the keyboard. */

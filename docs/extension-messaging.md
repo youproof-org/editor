@@ -187,6 +187,8 @@ interface ContentTargetObject {
 
 A content object carries no separate references. Each reference is held in the text, in the token that cites it: on load, the host reads the file's `references` list with the site build's reader (`readReferences` in `@youproof.org/display-templates`) and turns each `[i]` into `[@<payload>]`, where the payload is the item, as YAML parses it, in base64url JSON (`src/protocol/referenceToken.ts`). The text fields travel to the webview and back with these tokens in them, so whatever moves, copies or deletes text does the same to its references. The webview shows each token as one atomic unit, rendered as the site renders it (`media/src/editor/referenceTokens.ts`); the host renders it on request, see [`resolveReferenceTokens`](#resolvereferencetokens). A `[i]` the site doesn't read as a reference, such as one inside `$...$` or in a formula's `content`, stays as it is.
 
+The `terms` arrive as the file has them, with `[[term-key]]` in the text. The panel then holds each term in its text the same way (`media/src/editor/termDraft.ts`): it replaces the first `[[term-key]]` of each key outside `$...$`, in the fields the loader reads terms from, with `[[TERM<hex>]]`, where the payload is the whole `ContentTerm` as upper-case hex of its JSON (`media/src/editor/termToken.ts`). The token still reads as a term marker of the inline grammar, and no term key is upper case, so no file's marker is mistaken for one. A marker whose key has no term gets an empty one; a later marker of the same key stays as written, since a term is inserted once. The draft's `terms` keeps only the terms no marker inserts, and a save writes them back as they are. The webview shows each token as one atomic unit in gold, its `display` with each bold-italic part in brackets, or its word while it has no display (`media/src/editor/termTokens.ts`). So deleting, undoing, cutting and pasting text do the same to the term. A pasted token whose key the file already defines, or one pasted into a field that can't hold a term (a chapter, a section, or a field outside the text), becomes the term's words; a token pasted from another file gets a new `id`. The term is created and edited in the term popup, which `getTermPopupData` serves.
+
 A `claim` carries `name`, `slug`, `content` and an optional `formula`. As on a term, `name` is the English id a reference resolves against and `slug` is the localized anchor segment, `''` when the file has none — legal content, since the site falls back to `name`. A save is refused if a non-empty slug is not lowercase kebab-case, or if two claims (or two terms) on one node resolve to the same anchor.
 
 ---
@@ -211,7 +213,9 @@ type ReferenceTokenDisplay =
 The host renders each token as the site renders its reference in a file of the object's locale (`src/content/referenceDisplays.ts`):
 
 1. It decodes the payload and reads the item with the site build's reader (`readReferences`), against the loaded locale's display templates. Anything the reader rejects, such as an unknown template, a target type the template doesn't take or a target count outside its `count`, is the error.
-2. It resolves the item with the shared resolution (`resolveReference` in `@youproof.org/display-templates`) against the editor's numbering of the loaded content. For a `display` item, a target the numbering can't vouch for, because content the editor is missing could change its number, is an error instead of a number (`resolveEditorReference` in `src/content/numbering.ts`).
+2. It resolves the item with the shared resolution (`resolveReference` in `@youproof.org/display-templates`) against the editor's numbering of the loaded content and the loaded locale's rulesets. For a `display` item, a target the numbering can't vouch for, because content the editor is missing could change its number, is an error instead of a number (`resolveEditorReference` in `src/content/numbering.ts`). A string no rule of a ruleset matches, such as a word no `definite-articles` rule gives an article for, is an error naming the string, the ruleset and the template, and so is a template that applies a ruleset the locale doesn't have, as in the site build.
+
+The rulesets are read from `content/rulesets/{ruleset-name}.{locale}.yaml` with the site build's reader (`readRuleset` in `@youproof.org/display-templates`, called from `readRulesets` in `src/content/rulesets.ts`). Only the loaded locale's files are read, but a file the build would refuse by its name, or one for a locale `locales.json` doesn't configure, is reported whatever its locale. A file with a problem is left out, its problems and the templates that apply a missing ruleset (`checkCollectionRulesets`) are shown in an error pop-up, and the references that need it show the error.
 
 When the label registry couldn't be read, every display is that error. The segments are not capitalized: the webview capitalizes a reference where the site starts a sentence with it, which depends on the text around the token: `src/protocol/referencePlacement.ts` asks the site's `renderedReferences` from `@youproof.org/display-templates`, so a reference at the start of a bold run is capitalized only when the run itself starts a sentence, as on the site.
 
@@ -226,7 +230,7 @@ The webview shows a rendered token in purple, each link segment in brackets, wit
 **Params:** `{ id: string; blockId: string; display: string }`: the panel's content object, the figure block, and the self-reference display the panel holds for it, saved or not  
 **Result:** `{ display: ReferenceTokenDisplay }`, with each link's `target` empty
 
-The host renders the figure's `[*]` as the site does (`src/content/selfReference.ts`): it numbers the figure `{chapter}.{n}.` among the figures of the first chapter that shows it, in the order the website's `walkFigureBlocks` walks a chapter (prologue, sections, epilogue, into subsections, details and embedded entities), fills the display's `{...}` in with that number, and splits it at its brackets with `linkSegments`. A figure no chapter shows keeps its display as written, as on the site. It is an error when the display is empty, since the site then shows `[*]` as an error, and for a figure the loaded content doesn't hold yet, which is numbered once the file is saved.
+The host renders the figure's `[*]` as the site does (`src/content/selfReference.ts`): it numbers the figure `{chapter}.{n}.` among the figures of the first chapter that shows it, in the order the website's `walkFigureBlocks` walks a chapter (prologue, sections, epilogue, into subsections, details and embedded entities), fills the display's `{...}` in with that number, applying the loaded locale's rulesets as `resolveReferenceTokens` does, and splits it at its brackets with `linkSegments`. A figure no chapter shows keeps its display as written, as on the site. It is an error when the display is empty, since the site then shows `[*]` as an error, when a ruleset gives no result for it, and for a figure the loaded content doesn't hold yet, which is numbered once the file is saved.
 
 In the webview a `[*]` the site reads (at the top level or inside bold, not inside `$...$` or `^...^`) is an atomic widget like a reference token, shown with this display and capitalized by the same sentence-start rule. In any field but a figure's lead-in it is in the error state, as the site shows it there. It has no popup. It is saved as the `[*]` it is.
 
@@ -272,7 +276,7 @@ interface SaveChapterParams {
 The extension host:
 1. Looks up the YAML file path from `content.idToFilePath.get(id)`.
 2. Reads the existing YAML from disk and merges the wire blocks back using `blockToYaml` / `mergeBlocks` (which preserves `embed` blocks verbatim from the original YAML, since their target references are runtime-generated IDs that cannot be reconstructed from the wire format).
-3. Writes the `references` list from the tokens the text holds, in the order the site reads the text fields (`fileReferenceTexts`), one item per token, and rewrites each token as its index, `[0]` to `[N-1]`. A list that comes out as the file had it is written back byte for byte; any other is written one flow-style item per line. Then it writes the YAML back to disk with `lineWidth: 120`, unless the result holds the same data as the file on disk: then the file keeps its bytes, so a save that changes nothing doesn't rewrap a string folded at another width. The `terms` map is written from the terms the panel sent, each as `slug`, `display`, `default` and `variants`, and each variant as `canonical`, `synonym` and `cases`, with `synonym` and `cases` only when the variant has them. A term without a canonical form, or one the site build's term reader (`readTermMap`) would reject, is refused before anything is written. A file that still has a `references` dictionary or a `labels` block is refused before anything is written, and so is a token the site wouldn't read as a reference: one in a field it reads no references from, inside `$...$` or `^...^`, a damaged one, or an index typed as text.
+3. Writes the `references` list from the tokens the text holds, in the order the site reads the text fields (`fileReferenceTexts`), one item per token, and rewrites each token as its index, `[0]` to `[N-1]`. A list that comes out as the file had it is written back byte for byte; any other is written one flow-style item per line. Then it writes the YAML back to disk with `lineWidth: 120`, unless the result holds the same data as the file on disk: then the file keeps its bytes, so a save that changes nothing doesn't rewrap a string folded at another width. Before it sends the save, the panel writes each term token back as `[[term-key]]` and sends as `terms` the terms of the tokens in reading order, then the terms no token holds; it refuses the save itself when two tokens have one key or one is damaged. The `terms` map is written from the terms the panel sent, each as `slug`, `display`, `default` and `variants`, and each variant as `canonical`, `synonym` and `cases`, with `synonym` and `cases` only when the variant has them. A term without a canonical form, or one the site build's term reader (`readTermMap`) would reject, is refused before anything is written. A file that still has a `references` dictionary or a `labels` block is refused before anything is written, and so is a token the site wouldn't read as a reference: one in a field it reads no references from, inside `$...$` or `^...^`, a damaged one, or an index typed as text.
 4. Reads the written references back with the site build's reader, against the loaded locale's display templates, and shows what the build would reject.
 5. Updates the in-memory model in-place: `updateModelBlocks` patches editable block fields; `updateModelTerms` adds, updates, and removes term entries in the cached model and keeps `idToObject` consistent.
 6. Calls `PanelManager.setDirty(id, false)` (internal method) which removes the `●` prefix from the tab title.
@@ -351,6 +355,7 @@ interface DisplayTemplateChoice {
   order:   'sorted' | 'authored';             // 'sorted' for a single template
   groupBy?: 'label' | 'parent' | 'type';
   uses:    Record<string, number>;            // uses in the loaded lists, by the kinds of an item's targets, sorted and joined by '+'
+  labelCases: string[];                       // the case keys it reads from `target.label` (`templateLabelCases`)
 }
 
 interface ReferenceTargetChoice {
@@ -363,13 +368,50 @@ interface ReferenceTargetChoice {
   labelName?: string; // an entity's label variant, capitalized: 'Tétel', 'Lemma'
   position?: number;  // reading order; absent for what nothing embeds
   groups: { type?: string; parent?: string; label?: string };   // the shared `groupKeys`
-  synonyms?: string[];                       // a term's synonyms
-  texts?: { text: string; uses: number }[];  // a term's link texts in the loaded lists, most used first
+  ownerId?: string;                // a term's defining entity, the panel that edits its variants
+  defaultVariant?: string;         // a term's default variant key
+  variants?: TermVariantChoice[];  // a term's variants, in file order
   problem?: string;   // why its number can't be trusted, when missing content could change it
+}
+
+interface TermVariantChoice {
+  key:       string;
+  canonical: string;
+  synonym?:  boolean;
+  cases:     string[];   // the case keys it defines
+  uses:      number;     // the `display` items in the loaded lists that render it, an item without `variant` counting for the default
 }
 ```
 
-The host builds it in `src/content/referenceChoices.ts` from the numbering, the loaded locale's display templates and the label registry, and keeps it until one of them changes, so it is built again after a save, a reload or a change to the collection, which are the times `referenceDisplaysChanged` fires. A target's `path` is the key the editor's numbering and the site's graph use: a proof under its theorem, a remark under the entity that lists it, a chapter under its book, a section under its chapter, a claim or a term under its entity. A remark that nothing lists has no path the grammar accepts, and a claim inside a subsection or a details block is not numbered by the site, so neither is offered. `uses` and `texts` count the files' `references` lists as they were loaded or last saved. When the label registry couldn't be read, the result is `{ templates: [], targets: [], error }` with the same message `resolveReferenceTokens` gives.
+The host builds it in `src/content/referenceChoices.ts` from the numbering, the loaded locale's display templates and the label registry, and keeps it until one of them changes, so it is built again after a save, a reload or a change to the collection, which are the times `referenceDisplaysChanged` fires. A target's `path` is the key the editor's numbering and the site's graph use: a proof under its theorem, a remark under the entity that lists it, a chapter under its book, a section under its chapter, a claim or a term under its entity. A remark that nothing lists has no path the grammar accepts, and a claim inside a subsection or a details block is not numbered by the site, so neither is offered. `uses` on a template and on a variant count the files' `references` lists as they were loaded or last saved. When the label registry couldn't be read, the result is `{ templates: [], targets: [], error }` with the same message `resolveReferenceTokens` gives.
+
+The popup searches a term by its variants' words, the most used first, and a hit picks the term and the variant. It then lists the term templates rendered for that variant, those it renders first, most used first, and preselects `term-label`. A template whose `labelCases` the variant doesn't all define is listed disabled with "Add this form", which closes the popup, opens the term's defining entity when it isn't the panel's own (`selectContentObject` with the term's id), and passes `{ termId, termPath, ownerId, variant, caseKey }` to the panel's `TermFormContext` (`media/src/editor/contexts/TermFormContext.tsx`). The item it inserts is `{ display, variant, target }`, with `variant` left out for the default.
+
+---
+
+### `getTermPopupData`
+
+**Direction:** editor panel → extension host  
+**Caller:** `TermPopupProvider.tsx` (editor panels), each time the panel's term popup opens  
+**Params:** `{ id: string }`: the panel's content object  
+**Result:** `GetTermPopupDataResponse`
+
+```typescript
+interface GetTermPopupDataResponse {
+  cases:      string[];                              // the case keys the object's locale declares in labels.json; [] when the registry couldn't be read
+  references: Record<string, TermReferenceCount>;    // by term id, for each term the object defines as loaded or last saved
+}
+
+interface TermReferenceCount {
+  total:      number;                   // items in the loaded `references` lists that target the term
+  otherFiles: number;                   // those in files other than the term's own
+  variants:   Record<string, number>;   // by variant key; an item without `variant` counts for the default
+}
+```
+
+The host counts the files' `references` lists as they were loaded or last saved (`src/content/termReferences.ts`), each item once per term it targets. The popup offers the case keys for a variant's cases, blocks removing a variant that references use and deleting a term that another file references, and shows the counts.
+
+The popup (`media/src/editor/TermPopup.tsx`) opens with a second `[` typed while the reference popup is open with an empty search box, in a text field of a definition, theorem, proof or remark; elsewhere the second `[` does nothing, and inside `$...$` no bracket opens a popup. It also opens on a click on a term token, with F2 on the token next to the caret, with Enter on a selected token, and when the sidebar selects the term. It inserts nothing until the author confirms, and Escape changes nothing. It holds the term's key, display and slug, the display following the default variant's word in brackets and the slug following the slug that word makes, each while it is empty or still the one the word gives, and its variants, one line each with the word, the key made from it, a "listed in the glossary" switch, the default marker, the number of cases and the number of references that name it. Opening a variant shows its cases, each a case key, a base and a suffix. It is placed like the reference popup (`hooks/useReferencePopupPlacement.ts`).
 
 ---
 
@@ -479,6 +521,7 @@ Notifications flow from the extension host to all registered webviews. The clien
 **Direction:** extension host → all webviews (broadcast via `MessageServer.notify()`)  
 **Triggers:** `src/extension.ts`, whenever what a reference renders as may have changed:
 - the display template collection is read again, including when its file changes on disk
+- the rulesets are read again, including when a file in `content/rulesets` changes on disk
 - a save changes the in-memory model, which can renumber the content
 - the content cache is reset, as `reloadModel` does
 

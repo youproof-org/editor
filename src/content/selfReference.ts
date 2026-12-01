@@ -1,4 +1,6 @@
-import { linkSegments, resolveTemplate, type TemplateContext } from '@youproof.org/display-templates';
+import {
+  linkSegments, resolveTemplate, RulesetError, type LocaleRulesets, type TemplateContext,
+} from '@youproof.org/display-templates';
 import type { ContentBlock, LoadedContent } from './model';
 import type { ReferenceTokenDisplay } from '../protocol/contentTypes';
 
@@ -10,6 +12,10 @@ import type { ReferenceTokenDisplay } from '../protocol/contentTypes';
  * for a figure no chapter shows.
  */
 export function figureIndex(content: LoadedContent, blockId: string): string | undefined {
+  return figurePlace(content, blockId)?.index;
+}
+
+function figurePlace(content: LoadedContent, blockId: string): { index: string; chapter: string } | undefined {
   for (const book of content.books) {
     const chapters = book.parts.flatMap((part) => part.chapters);
     for (const [at, chapter] of chapters.entries()) {
@@ -31,10 +37,16 @@ export function figureIndex(content: LoadedContent, blockId: string): string | u
       walk(chapter.prologue);
       for (const section of chapter.sections) walk(section.body);
       walk(chapter.epilogue);
-      if (found) return found;
+      if (found) return { index: found, chapter: chapter.name };
     }
   }
   return undefined;
+}
+
+/** The locale a figure's self-reference display is resolved in, and that locale's rulesets. */
+export interface SelfReferenceRulesets {
+  locale: string;
+  rulesets: LocaleRulesets | undefined;
 }
 
 /**
@@ -42,11 +54,23 @@ export function figureIndex(content: LoadedContent, blockId: string): string | u
  * `{...}` filled in with the figure's number where a chapter shows the figure,
  * or the reason the site shows `[*]` as an error.
  */
-export function resolveSelfReference(content: LoadedContent, blockId: string, display: string): ReferenceTokenDisplay {
+export function resolveSelfReference(
+  content: LoadedContent, blockId: string, display: string, { locale, rulesets }: SelfReferenceRulesets,
+): ReferenceTokenDisplay {
   if (!content.idToObject.has(blockId)) return { error: 'The editor numbers this new figure once the file is saved.' };
   if (display === '') return { error: 'This figure has no self-reference display, so the site shows [*] as an error. Set one in Self-reference.' };
-  const index = figureIndex(content, blockId);
-  const text = index !== undefined ? resolveTemplate(display, { target: { index } } as unknown as TemplateContext).trim() : display;
+  const place = figurePlace(content, blockId);
+  let text = display;
+  if (place) {
+    const template = `the self-reference of figure ${place.index} in chapter "${place.chapter}"`;
+    const context = { target: { index: place.index } } as unknown as TemplateContext;
+    try {
+      text = resolveTemplate(display, context, { template, locale, rulesets }).trim();
+    } catch (err) {
+      if (err instanceof RulesetError) return { error: `${err.message}.` };
+      throw err;
+    }
+  }
   const segments = linkSegments(text, '');
   if (segments.length === 0) return { error: 'This self-reference display renders nothing.' };
   return { segments: segments.map((segment) => (segment.kind === 'link' ? { kind: 'link', text: segment.text, target: '' } : { kind: 'text', text: segment.text })) };

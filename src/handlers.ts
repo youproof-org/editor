@@ -7,10 +7,12 @@ import type { MessageServer } from './protocol/messageServer';
 import type { PanelManager } from './views/panelManager';
 import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark, FileReferences, Term } from './content/model';
 import {
-  fqnJoin, isExternalTarget, KEBAB_CASE, KB_ENTITY_TYPES as LABELLED_ENTITY_TYPES, LABEL_TYPES,
+  fqnJoin, isExternalTarget, KEBAB_CASE, KB_ENTITY_TYPES as LABELLED_ENTITY_TYPES, LABEL_TYPES, labelCases,
   type LabelRegistry, type LabelTypeName, type FqnStep, type RefTargetKind,
 } from '@youproof.org/content-model';
-import { fileReferenceTexts, readReferences, type DisplayTemplateCollection } from '@youproof.org/display-templates';
+import {
+  fileReferenceTexts, readReferences, type DisplayTemplateCollection, type LocaleRulesets,
+} from '@youproof.org/display-templates';
 import { contentFileText, termsYaml } from './content/writer';
 import { readTerms } from './content/terms';
 import { termCanonical } from './protocol/termWords';
@@ -21,6 +23,7 @@ import type { ReferenceResolution } from './content/numbering';
 import { resolveReferenceTokens } from './content/referenceDisplays';
 import { resolveSelfReference } from './content/selfReference';
 import { buildReferenceChoices } from './content/referenceChoices';
+import { countTermReferences } from './content/termReferences';
 import { getLocales } from './content/locales';
 import { resolveServicesRoot, ServicesDataError, type ServicesData } from './content/servicesData';
 import type {
@@ -45,6 +48,8 @@ import type {
   ResolveReferenceTokensResponse,
   GetReferenceChoicesRequest,
   GetReferenceChoicesResponse,
+  GetTermPopupDataRequest,
+  GetTermPopupDataResponse,
   ReferenceChoices,
   GetContentTreeResponse,
   GetContentObjectResponse,
@@ -70,6 +75,8 @@ export interface HandlerContext {
   setActiveLocale:   (locale: string) => void;
   /** The loaded locale's display templates, which a save checks the file's references against. */
   getDisplayTemplates: () => DisplayTemplateCollection;
+  /** The loaded locale's rulesets, which a figure's self-reference display applies. */
+  getRulesets: () => LocaleRulesets;
   /** What rendering a reference needs, or why references can't be rendered now. */
   getReferenceResolution: () => ReferenceResolution | string;
 }
@@ -79,7 +86,7 @@ export interface HandlerContext {
 export function registerHandlers(ctx: HandlerContext): void {
   const { server, panelManager, getContent, getServices, reloadServices, getSelectedId, setSelectedId,
           resetContentCache, contentChanged, getActiveLocale, setActiveLocale, getDisplayTemplates,
-          getReferenceResolution } = ctx;
+          getRulesets, getReferenceResolution } = ctx;
   let pendingTargetSelection: { selectorId: string; allowedTypes: string[] } | null = null;
   let cachedChoices: { resolution: ReferenceResolution; choices: ReferenceChoices } | null = null;
 
@@ -391,7 +398,7 @@ export function registerHandlers(ctx: HandlerContext): void {
     const p = params as ResolveSelfReferenceRequest;
     const content = getContent();
     if (!content.idToObject.has(p.id)) throw new Error(`Object not found: ${p.id}`);
-    return { display: resolveSelfReference(content, p.blockId, p.display) };
+    return { display: resolveSelfReference(content, p.blockId, p.display, { locale: getActiveLocale(), rulesets: getRulesets() }) };
   });
 
   server.onRequest('getReferenceChoices', async (params): Promise<GetReferenceChoicesResponse> => {
@@ -399,6 +406,15 @@ export function registerHandlers(ctx: HandlerContext): void {
     if (!getContent().idToObject.has(p.id)) throw new Error(`Object not found: ${p.id}`);
     const choices = referenceChoices();
     return typeof choices === 'string' ? { templates: [], targets: [], error: choices } : choices;
+  });
+
+  server.onRequest('getTermPopupData', async (params): Promise<GetTermPopupDataResponse> => {
+    const p = params as GetTermPopupDataRequest;
+    const content = getContent();
+    const obj = content.idToObject.get(p.id) as Record<string, unknown> | undefined;
+    if (!obj) throw new Error(`Object not found: ${p.id}`);
+    const locale = String(obj['locale'] ?? getActiveLocale());
+    return { cases: declaredCases(getServices().labelRegistry, locale), references: countTermReferences(content, p.id) };
   });
 
   server.onRequest('openExternalUrl', async (params) => {
@@ -620,6 +636,15 @@ function showingServicesErrors<T>(fn: () => T): T {
   } catch (err) {
     if (err instanceof ServicesDataError) vscode.window.showErrorMessage(err.message);
     throw err;
+  }
+}
+
+function declaredCases(registry: LabelRegistry | null, locale: string): string[] {
+  if (!registry) return [];
+  try {
+    return [...labelCases(registry, locale)];
+  } catch {
+    return [];
   }
 }
 

@@ -1,0 +1,7 @@
+# A leading number, by how it is spoken: egy, öt, ötven, ötszáz, ezer.
+- { if: regex, params: ['^(1|1\d{3}|5\d*)(?!\d)'], then: az }
+- { if: regex, params: ['^\d'], then: a }
+
+# A word, by its first letter.
+- { if: starts-with, params: [a, á, e, é, i, í, o, ó, ö, ő, u, ú, ü, ű], then: az }
+- { if: regex, params: ['^\p{L}'], then: a }

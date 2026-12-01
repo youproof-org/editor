@@ -1,11 +1,11 @@
 import {
   labels, fqnJoin, isExternalTarget, parseFqn, parseRefTarget, type LabelRegistry, type PathRefTarget,
 } from '@youproof.org/content-model';
-import { groupKeys, type DisplayTemplateCollection } from '@youproof.org/display-templates';
-import type { DisplayTemplateChoice, ReferenceChoices, ReferenceTargetChoice } from '../protocol/contentTypes';
+import { groupKeys, templateLabelCases, type DisplayTemplateCollection } from '@youproof.org/display-templates';
+import type { DisplayTemplateChoice, ReferenceChoices, ReferenceTargetChoice, TermVariantChoice } from '../protocol/contentTypes';
 import { REFERENCE_TOKEN_RE } from '../protocol/referenceToken';
-import { termCanonical, termSynonyms } from '../protocol/termWords';
-import type { ContentBlock, LoadedContent } from './model';
+import { termCanonical } from '../protocol/termWords';
+import type { ContentBlock, LoadedContent, Term } from './model';
 import { editorOutline, type ReferenceResolution } from './numbering';
 
 const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -27,12 +27,13 @@ function kindOf(raw: unknown): string | undefined {
 
 interface Usage {
   templates: Map<string, Record<string, number>>;
-  texts: Map<string, Map<string, number>>;
+  /** Per term path, the `display` items by the variant they name, '' for none. */
+  variants: Map<string, Map<string, number>>;
 }
 
-/** How the loaded files' `references` lists use each template, per kinds of targets, and each link text, per target. */
+/** How the loaded files' `references` lists use each template, per kinds of targets, and each term variant. */
 function countUsage(content: LoadedContent): Usage {
-  const usage: Usage = { templates: new Map(), texts: new Map() };
+  const usage: Usage = { templates: new Map(), variants: new Map() };
   for (const obj of content.idToObject.values()) {
     const saved = (obj as { references?: { saved?: unknown[] } }).references?.saved;
     if (!Array.isArray(saved)) continue;
@@ -47,10 +48,12 @@ function countUsage(content: LoadedContent): Usage {
         const uses = usage.templates.get(item['display']) ?? {};
         uses[key] = (uses[key] ?? 0) + 1;
         usage.templates.set(item['display'], uses);
-      } else if (typeof item['text'] === 'string' && targets.length === 1 && typeof targets[0] === 'string') {
-        const texts = usage.texts.get(targets[0]) ?? new Map<string, number>();
-        texts.set(item['text'], (texts.get(item['text']) ?? 0) + 1);
-        usage.texts.set(targets[0], texts);
+        if (key === 'term' && targets.length === 1) {
+          const variant = typeof item['variant'] === 'string' ? item['variant'] : '';
+          const variants = usage.variants.get(targets[0] as string) ?? new Map<string, number>();
+          variants.set(variant, (variants.get(variant) ?? 0) + 1);
+          usage.variants.set(targets[0] as string, variants);
+        }
       }
     }
   }
@@ -66,6 +69,17 @@ function templateChoices(templates: DisplayTemplateCollection, usage: Usage): Di
     order: template.kind === 'list' ? template.list.order : 'sorted',
     ...(template.kind === 'list' && template.list.groupBy ? { groupBy: template.list.groupBy } : {}),
     uses: usage.templates.get(template.name) ?? {},
+    labelCases: templateLabelCases(template).label,
+  }));
+}
+
+function variantChoices(term: Term, uses: ReadonlyMap<string, number> | undefined): TermVariantChoice[] {
+  return Object.entries(term.variants).map(([key, variant]) => ({
+    key,
+    canonical: variant.canonical,
+    ...(variant.synonym ? { synonym: true } : {}),
+    cases: Object.keys(variant.cases ?? {}),
+    uses: (uses?.get(key) ?? 0) + (key === term.default ? uses?.get('') ?? 0 : 0),
   }));
 }
 
@@ -152,14 +166,9 @@ export function buildReferenceChoices(content: LoadedContent, resolution: Refere
     }
     for (const term of entity.terms) {
       const path = fqnJoin(fqn, 'term', term.name);
-      const texts = [...(usage.texts.get(path) ?? new Map<string, number>())]
-        .sort((a, b) => b[1] - a[1])
-        .map(([text, uses]) => ({ text, uses }));
-      const synonyms = termSynonyms(term);
       add({
-        path, kind: 'term', id: term.id, label: termCanonical(term) || term.name, owner: label,
-        ...(synonyms.length > 0 ? { synonyms } : {}),
-        ...(texts.length > 0 ? { texts } : {}),
+        path, kind: 'term', id: term.id, label: termCanonical(term) || term.name, owner: label, ownerId: entity.id,
+        defaultVariant: term.default, variants: variantChoices(term, usage.variants.get(path)),
       });
     }
   }
