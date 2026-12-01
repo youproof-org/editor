@@ -5,13 +5,15 @@ import * as vscode from 'vscode';
 import * as yaml from 'js-yaml';
 import type { MessageServer } from './protocol/messageServer';
 import type { PanelManager } from './views/panelManager';
-import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark, FileReferences } from './content/model';
+import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark, FileReferences, Term } from './content/model';
 import {
   fqnJoin, isExternalTarget, KEBAB_CASE, KB_ENTITY_TYPES as LABELLED_ENTITY_TYPES, LABEL_TYPES,
   type LabelRegistry, type LabelTypeName, type FqnStep, type RefTargetKind,
 } from '@youproof.org/content-model';
 import { fileReferenceTexts, readReferences, type DisplayTemplateCollection } from '@youproof.org/display-templates';
-import { contentFileText } from './content/writer';
+import { contentFileText, termsYaml } from './content/writer';
+import { readTerms } from './content/terms';
+import { termCanonical } from './protocol/termWords';
 import {
   describeSavedReferenceProblems, numberReferences, referenceFileKind, referencesSectionFor,
 } from './content/references';
@@ -132,10 +134,8 @@ export function registerHandlers(ctx: HandlerContext): void {
       : {};
 
     let contentObject;
-    if (type === 'definition' || type === 'theorem' || type === 'remark') {
+    if (type === 'definition' || type === 'theorem' || type === 'proof' || type === 'remark') {
       contentObject = { ...base, ...labelFields, type, namespacePath: ns, terms, body: serializeBlocks(obj['body'] as unknown[]), selectedId };
-    } else if (type === 'proof') {
-      contentObject = { ...base, ...labelFields, type, namespacePath: ns, body: serializeBlocks(obj['body'] as unknown[]), selectedId };
     } else if (type === 'chapter') {
       contentObject = { ...base, type,
         abstract:            serializeBlocks(obj['abstract']            as unknown[]),
@@ -600,14 +600,10 @@ function findOwner(
   return undefined;
 }
 
-// Types whose `terms` map the model actually represents (see model.ts: `Proof`
-// has no `terms`). Only for these may an empty model mean "the author deleted the
-// terms" — for anything else the field simply isn't modelled, so it must be left
-// exactly as authored rather than deleted. Mirrors how `label` below is only
-// rewritten for the types that model it. Defining terms directly on a proof
-// is a planned content feature; without this guard the first save would silently
-// destroy such a block.
-const TERM_BEARING_TYPES = ['definition', 'theorem', 'remark'];
+// Types whose `terms` map the model represents. Only for these may an empty model
+// mean "the author deleted the terms"; for anything else the field isn't modelled,
+// so it must be left exactly as authored rather than deleted.
+const TERM_BEARING_TYPES = ['definition', 'theorem', 'proof', 'remark'];
 
 const CLAIM_BEARING_TYPES: readonly string[] = ['definition', 'theorem', 'remark'];
 
@@ -683,6 +679,7 @@ export function saveFromModel(id: string, content: LoadedContent, templates?: Di
   // slug the site build would reject must stop the save while the file on disk is
   // still intact, not halfway through being rewritten.
   assertSlugsAreSound(obj, type);
+  assertTermsAreSound(obj, type);
   if (KB_ENTITY_TYPES.includes(type) && 'labels' in yamlDoc) {
     throw new Error(
       `${path.basename(filePath)} still has a 'labels' block, which the site no longer accepts. ` +
@@ -722,24 +719,9 @@ export function saveFromModel(id: string, content: LoadedContent, templates?: Di
     }
   }
 
-  const modelTermsArr = Array.isArray(obj['terms']) ? obj['terms'] as WireBlock[] : [];
+  const modelTermsArr = Array.isArray(obj['terms']) ? obj['terms'] as Term[] : [];
   if (modelTermsArr.length > 0) {
-    const termsYaml: Record<string, unknown> = {};
-    for (const t of modelTermsArr) {
-      const name  = t['name'] as string;
-      const entry: Record<string, unknown> = {};
-      // `slug` first, since the map key is the term's name and the slug belongs
-      // beside its identifier — the same placement the addressable types use.
-      // Omitted when empty: the site falls back to the map key, so an absent slug
-      // is legal content rather than an error, and writing `slug: ''` would not be.
-      if (t['slug']) entry['slug'] = t['slug'];
-      if (t['display'])   entry['display']   = t['display'];
-      if (t['canonical']) entry['canonical'] = t['canonical'];
-      if (Array.isArray(t['synonyms']) && (t['synonyms'] as unknown[]).length)
-        entry['synonyms'] = t['synonyms'];
-      termsYaml[name] = entry;
-    }
-    yamlDoc['terms'] = termsYaml;
+    yamlDoc['terms'] = termsYaml(modelTermsArr);
   } else if (TERM_BEARING_TYPES.includes(type)) {
     delete yamlDoc['terms'];
   }
@@ -855,6 +837,22 @@ function assertSlugsAreSound(obj: WireBlock, type: string): void {
     const prior = termAnchors.get(anchor);
     if (prior !== undefined && prior !== name) collide('term', prior, name, anchor);
     termAnchors.set(anchor, name);
+  }
+}
+
+/**
+ * Refuse a save that would write a term the loader then rejects, which would make
+ * the whole file unloadable. The case keys aren't checked here: the editor writes
+ * back only the cases the file had when it loaded, and those were checked then.
+ */
+function assertTermsAreSound(obj: WireBlock, type: string): void {
+  if (!TERM_BEARING_TYPES.includes(type) || !Array.isArray(obj['terms']) || obj['terms'].length === 0) return;
+  const terms = obj['terms'] as Term[];
+  const unnamed = terms.find((term) => !termCanonical(term));
+  if (unnamed) throw new Error(`The term "${unnamed.name}" has no canonical form. Fill it in before saving.`);
+  const { errors } = readTerms(termsYaml(terms), String(obj['locale'] ?? ''));
+  if (errors.length > 0) {
+    throw new Error(`The terms can't be saved as they are, since the site build would reject them: ${errors.join('; ')}`);
   }
 }
 
@@ -979,10 +977,10 @@ export function updateModelTerms(obj: WireBlock, incoming: ContentTerm[], idToOb
     const existing = modelTerms.find(m => m['id'] === t.id);
     if (existing) {
       existing['name'] = t.name; existing['slug'] = t.slug; existing['display'] = t.display;
-      existing['canonical'] = t.canonical; existing['synonyms'] = t.synonyms;
+      existing['default'] = t.default; existing['variants'] = t.variants;
       return existing;
     }
-    const newTerm: WireBlock = { id: t.id, name: t.name, slug: t.slug, display: t.display, canonical: t.canonical, synonyms: t.synonyms, parent: obj };
+    const newTerm: WireBlock = { id: t.id, name: t.name, slug: t.slug, display: t.display, default: t.default, variants: t.variants, parent: obj };
     idToObject.set(t.id, newTerm);
     return newTerm;
   });
@@ -1094,8 +1092,7 @@ export function serializeBlocks(blocks: unknown[]): Record<string, unknown>[] {
 export function serializeTerms(raw: unknown[]): Array<Record<string, unknown>> {
   return (raw as Array<Record<string, unknown>>).map(t => ({
     id: t['id'], name: t['name'], slug: t['slug'] ?? '',
-    display: t['display'], canonical: t['canonical'],
-    synonyms: Array.isArray(t['synonyms']) ? t['synonyms'] : [],
+    display: t['display'], default: t['default'], variants: t['variants'],
   }));
 }
 
@@ -1134,7 +1131,7 @@ function buildTargetObjects(blocks: unknown[], content: LoadedContent): Record<s
 // ─── Content tree builder ─────────────────────────────────────────────────────
 
 export function buildContentTree(content: LoadedContent): Pick<GetContentTreeResponse, 'books' | 'kb'> {
-  function termItems(terms: Array<{ id: string; name: string; canonical: string }>): ContentTreeItem[] {
+  function termItems(terms: Array<{ id: string; name: string }>): ContentTreeItem[] {
     return terms.map(t => ({ id: t.id, type: 'term' as const, label: `${t.name}`, isFileBacked: false, children: [] }));
   }
 
@@ -1146,7 +1143,7 @@ export function buildContentTree(content: LoadedContent): Pick<GetContentTreeRes
 
   function entityChildren(entity: Definition | Theorem | Proof | Remark): ContentTreeItem[] {
     const anyEntity = entity as unknown as Record<string, unknown>;
-    const terms  = Array.isArray(anyEntity['terms']) ? anyEntity['terms'] as Array<{ id: string; name: string; canonical: string }> : [];
+    const terms  = Array.isArray(anyEntity['terms']) ? anyEntity['terms'] as Array<{ id: string; name: string }> : [];
     const body   = entity.body as unknown as Array<Record<string, unknown>>;
     return [...termItems(terms), ...claimItems(body)];
   }

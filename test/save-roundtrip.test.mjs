@@ -12,8 +12,7 @@
 // where the old name-keyed carry-over dropped it.
 //
 // Alongside that it pins three neighbouring invariants: a proof's `terms` block
-// survives (the model has no `Proof.terms`, so an empty model must not be read as
-// "delete"), a slug the site build would reject is refused here rather than
+// survives, a slug the site build would reject is refused here rather than
 // written, and saving is idempotent.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -105,11 +104,24 @@ terms:
   first-term:
     slug: elso-fogalom
     display: "[első fogalom]"
-    canonical: első fogalom
+    default: elso-fogalom
+    variants:
+      elso-fogalom:
+        canonical: első fogalom
+        cases:
+          acc:
+            base: első fogalm
+            suffix: at
+      fogalom:
+        canonical: fogalom
+        synonym: true
   second-term:
     slug: masodik-fogalom
     display: "[második fogalom]"
-    canonical: második fogalom
+    default: masodik-fogalom
+    variants:
+      masodik-fogalom:
+        canonical: második fogalom
 references: []
 body:
   - type: narrative
@@ -144,7 +156,7 @@ body:
     content: Tétel szöveg.
 `)
 
-  // proof: terms + a claim, neither of which the model represents for a proof
+  // proof: terms + a claim
   w('proofs/proba-bizonyitas.yaml', `type: proof
 name: proba-bizonyitas
 locale: hu
@@ -153,7 +165,10 @@ terms:
   proof-term:
     slug: bizonyitas-fogalom
     display: "[bizonyítás-fogalom]"
-    canonical: bizonyítás-fogalom
+    default: bizonyitas-fogalom
+    variants:
+      bizonyitas-fogalom:
+        canonical: bizonyítás-fogalom
 references: []
 body:
   - type: narrative
@@ -171,7 +186,10 @@ terms:
   remark-term:
     slug: megjegyzes-fogalom
     display: "[megjegyzés-fogalom]"
-    canonical: megjegyzés-fogalom
+    default: megjegyzes-fogalom
+    variants:
+      megjegyzes-fogalom:
+        canonical: megjegyzés-fogalom
 references: []
 body:
   - type: narrative
@@ -250,14 +268,14 @@ test('entity, claim and term slugs survive a save', () => {
   assert.equal(thm.slug, 'proba-tetel')
 })
 
-test('a proof keeps its terms block, which the model does not represent', () => {
+test('a proof keeps its terms block through a save', () => {
   const root = fixture()
   const files = saveAll(root)
   const proof = doc(files[path.join('knowledge-base', 'proba', 'proofs', 'proba-bizonyitas.yaml')])
 
   assert.ok(proof.terms, 'terms block must not be deleted')
   assert.equal(proof.terms['proof-term'].slug, 'bizonyitas-fogalom')
-  assert.equal(proof.terms['proof-term'].canonical, 'bizonyítás-fogalom')
+  assert.equal(proof.terms['proof-term'].variants['bizonyitas-fogalom'].canonical, 'bizonyítás-fogalom')
   assert.ok(!('slug' in proof), 'a proof has no slug, and a save must not invent one')
   assert.equal(claims(proof.body)[0].slug, 'bizonyitas-allitas')
 })
@@ -355,7 +373,7 @@ test('a term slug survives the webview round trip', () => {
   const { content, id, obj } = nodeFor(root, DEF_REL)
   const incoming = obj.terms.map((t) => ({
     id: t.id, name: t.name, slug: t.slug, display: t.display,
-    canonical: t.canonical, synonyms: t.synonyms,
+    default: t.default, variants: t.variants,
   }))
   incoming.find((t) => t.name === 'first-term').slug = 'atirt-fogalom'
   updateModelTerms(obj, incoming, content.idToObject)

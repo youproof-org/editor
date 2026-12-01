@@ -122,7 +122,7 @@ interface ContentClaimLabelFields {
   claimLabelVariants?: EntityTypeLabels;   // this locale's `claim` variants, from the registry
 }
 
-// definition | theorem | remark — have terms
+// definition | theorem | proof | remark — have terms
 interface ContentDefinitionData extends ContentObjectBase, ContentEntityLabelFields, ContentClaimLabelFields {
   type: 'definition';
   namespacePath: string;
@@ -131,10 +131,11 @@ interface ContentDefinitionData extends ContentObjectBase, ContentEntityLabelFie
 }
 // (theorem and remark follow the same shape with type: 'theorem' | 'remark')
 
-// proof — no terms
+// proof — terms but no claim label
 interface ContentProofData extends ContentObjectBase, ContentEntityLabelFields {
   type: 'proof';
   namespacePath: string;
+  terms:      ContentTerm[];
   body:       ContentBlock[];
 }
 
@@ -154,13 +155,24 @@ interface ContentSectionData extends ContentObjectBase {
 }
 
 interface ContentTerm {
-  id:        string;
-  name:      string;   // the map key in YAML; English, the id references resolve against
-  slug:      string;   // the localized anchor segment; '' when the file has none
-  display:   string;
-  canonical: string;
-  synonyms:  string[];
+  id:       string;
+  name:     string;   // the map key in YAML; English, the id references resolve against
+  slug:     string;   // the localized anchor segment; '' when the file has none
+  display:  string;
+  default:  string;   // the key of the variant that is the term's canonical form
+  variants: Record<string, TermVariant>;   // in file order
 }
+
+// `TermVariant` and `InflectedForm` from @youproof.org/content-model. The term's
+// canonical form is its default variant's `canonical`, and its synonyms are the
+// `canonical` words of the variants marked `synonym: true`, in file order
+// (`termCanonical` and `termSynonyms` in src/protocol/termWords.ts).
+interface TermVariant {
+  canonical: string;
+  synonym?:  boolean;
+  cases?:    Record<string, InflectedForm>;   // only the cases its references use
+}
+interface InflectedForm { base: string; suffix?: string; }
 
 // Resolved metadata for each embed target, keyed by targetId
 interface ContentTargetObject {
@@ -227,22 +239,21 @@ In the webview a `[*]` the site reads (at the top level or inside bold, not insi
 **Params:** discriminated union on `entityType`
 
 ```typescript
-// definition | theorem | remark — carry terms
+// definition | theorem | proof | remark — carry terms
 interface SaveDefinitionParams {
   id:         string;
-  entityType: 'definition' | 'theorem' | 'remark';
+  entityType: 'definition' | 'theorem' | 'proof' | 'remark';
   body:       ContentBlock[];
   terms:      ContentTerm[];
   label?:     string;   // omitted for the type's default, which removes `label` from the file
-  claimLabel?: string;  // omitted for the claim default, which removes `claim-label` from the file
+  claimLabel?: string;  // not on a proof; omitted for the claim default, which removes `claim-label` from the file
 }
 
-// proof | section — no terms
-interface SaveProofOrSectionParams {
+// section — no terms
+interface SaveSectionParams {
   id:         string;
-  entityType: 'proof' | 'section';
+  entityType: 'section';
   body:       ContentBlock[];
-  label?:     string;   // proof only
 }
 
 // chapter — no body, four named block arrays
@@ -261,7 +272,7 @@ interface SaveChapterParams {
 The extension host:
 1. Looks up the YAML file path from `content.idToFilePath.get(id)`.
 2. Reads the existing YAML from disk and merges the wire blocks back using `blockToYaml` / `mergeBlocks` (which preserves `embed` blocks verbatim from the original YAML, since their target references are runtime-generated IDs that cannot be reconstructed from the wire format).
-3. Writes the `references` list from the tokens the text holds, in the order the site reads the text fields (`fileReferenceTexts`), one item per token, and rewrites each token as its index, `[0]` to `[N-1]`. A list that comes out as the file had it is written back byte for byte; any other is written one flow-style item per line. Then it writes the YAML back to disk with `lineWidth: 120`, unless the result holds the same data as the file on disk: then the file keeps its bytes, so a save that changes nothing doesn't rewrap a string folded at another width. A file that still has a `references` dictionary or a `labels` block is refused before anything is written, and so is a token the site wouldn't read as a reference: one in a field it reads no references from, inside `$...$` or `^...^`, a damaged one, or an index typed as text.
+3. Writes the `references` list from the tokens the text holds, in the order the site reads the text fields (`fileReferenceTexts`), one item per token, and rewrites each token as its index, `[0]` to `[N-1]`. A list that comes out as the file had it is written back byte for byte; any other is written one flow-style item per line. Then it writes the YAML back to disk with `lineWidth: 120`, unless the result holds the same data as the file on disk: then the file keeps its bytes, so a save that changes nothing doesn't rewrap a string folded at another width. The `terms` map is written from the terms the panel sent, each as `slug`, `display`, `default` and `variants`, and each variant as `canonical`, `synonym` and `cases`, with `synonym` and `cases` only when the variant has them. A term without a canonical form, or one the site build's term reader (`readTermMap`) would reject, is refused before anything is written. A file that still has a `references` dictionary or a `labels` block is refused before anything is written, and so is a token the site wouldn't read as a reference: one in a field it reads no references from, inside `$...$` or `^...^`, a damaged one, or an index typed as text.
 4. Reads the written references back with the site build's reader, against the loaded locale's display templates, and shows what the build would reject.
 5. Updates the in-memory model in-place: `updateModelBlocks` patches editable block fields; `updateModelTerms` adds, updates, and removes term entries in the cached model and keeps `idToObject` consistent.
 6. Calls `PanelManager.setDirty(id, false)` (internal method) which removes the `●` prefix from the tab title.

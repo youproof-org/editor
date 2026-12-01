@@ -115,12 +115,13 @@ body:
   yamlFile(ns, 'namespace.yaml', 'type: namespace\nname: proba\nlocale: xx\ntitle: Próba\n')
   const entity = (folder, name, extra = '', body = '  - type: narrative\n    content: Szöveg.\n') =>
     yamlFile(path.join(ns, folder), `${name}.yaml`, `type: ${folder.slice(0, -1)}\nname: ${name}\nlocale: xx\n${extra}body:\n${body}`)
-  entity('definitions', 'a', 'title: Prím\nremarks:\n  - r\nterms:\n  prime:\n    canonical: prímszám\n    synonyms: [prím]\n')
+  entity('definitions', 'a', 'title: Prím\nremarks:\n  - r\nterms:\n  prime:\n    default: primszam\n    variants:\n' +
+    '      primszam: { canonical: prímszám }\n      prim: { canonical: prím, synonym: true }\n      primtulajdonsag: { canonical: prímtulajdonság }\n')
   entity('definitions', 'b', 'title: B\nlabel: axiom\n',
     '  - type: claim\n    name: elso\n    content: Az **első** állítás $x$.\n  - type: claim\n    name: masodik\n    content: Második.\n' +
     '  - type: subsection\n    title: Al\n    blocks:\n      - type: claim\n        name: belso\n        content: Belső.\n')
   entity('theorems', 't', 'title: T\nproofs:\n  - p\n')
-  entity('proofs', 'p')
+  entity('proofs', 'p', 'terms:\n  euclid:\n    default: euklideszi-algoritmus\n    variants:\n      euklideszi-algoritmus: { canonical: euklideszi algoritmus }\n')
   entity('remarks', 'r')
   entity('remarks', 'free')
   yamlFile(path.join(root, 'display-templates'), 'display-templates.xx.yaml', TEMPLATES)
@@ -149,6 +150,7 @@ test('every target is listed under the path the site keys it by, in reading orde
     'books.konyv.chapters.egy.sections.s2',
     'theorems.t',
     'theorems.t.proofs.p',
+    'theorems.t.proofs.p.terms.euclid',
     'definitions.b',
     'definitions.b.claims.elso',
     'definitions.b.claims.masodik',
@@ -172,6 +174,7 @@ test('labels, owners, positions and group keys are the ones the resolution uses'
   assert.deepEqual(pick('definitions.b.claims.masodik', 'kind', 'label', 'owner'), { kind: 'claim', label: '2.', owner: '1.3. Axióma' })
   assert.equal(targets.get('definitions.b.claims.elso').title, 'Az első állítás $x$.')
   assert.deepEqual(pick(PRIME, 'kind', 'label', 'owner', 'synonyms'), { kind: 'term', label: 'prímszám', owner: '1.1. Definíció', synonyms: ['prím'] })
+  assert.deepEqual(pick('theorems.t.proofs.p.terms.euclid', 'kind', 'label', 'owner', 'synonyms'), { kind: 'term', label: 'euklideszi algoritmus', owner: 'Bizonyítás', synonyms: undefined })
   for (const target of choices.targets) {
     assert.equal(target.position, numbering.index.positions.get(target.path), target.path)
     assert.deepEqual(target.groups, groupKeys(parseRefTarget(target.path, 't'), numbering.index, REGISTRY), target.path)
@@ -223,7 +226,7 @@ test('getReferenceChoices answers for a panel, and a sidebar pick reports the ca
   const { content, requests, notified } = handlers(fixture())
   const sectionId = [...content.idToFilePath.keys()].find((id) => content.idToObject.get(id).name === 's3')
   const choices = await requests.get('getReferenceChoices')({ id: sectionId })
-  assert.equal(choices.targets.length, 13)
+  assert.equal(choices.targets.length, 14)
   assert.equal(await requests.get('getReferenceChoices')({ id: sectionId }), choices, 'cached while the numbering is the same')
   await assert.rejects(requests.get('getReferenceChoices')({ id: 'nope' }), /Object not found/)
   for (const target of choices.targets) {

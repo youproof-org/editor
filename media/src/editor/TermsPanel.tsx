@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from 'react';
 import type { ContentTerm } from '../shared/types';
 import { deriveSlugFromCanonical, isValidSlug } from '../shared/slug';
 import StringListEditor from './StringListEditor';
+import { termCanonical, termSynonyms } from '../shared/termWords';
+import { withCanonical, withSynonyms } from './termWordEditing';
 
 interface Props {
   terms: ContentTerm[];
@@ -101,7 +103,7 @@ export default function TermsPanel({ terms, onTermChange, highlightedName, onIns
                   <input
                     className={`ref-input${slugState === 'ok' ? '' : ` ref-input--${slugState}`}`}
                     value={term.slug}
-                    placeholder={deriveSlugFromCanonical(term.canonical)}
+                    placeholder={deriveSlugFromCanonical(termCanonical(term))}
                     title={
                       slugState === 'warn'
                         ? `No slug — this term is cited in English, as fogalmak.${term.name}.`
@@ -122,7 +124,7 @@ export default function TermsPanel({ terms, onTermChange, highlightedName, onIns
                 <td>
                   <input
                     className="ref-input"
-                    value={term.canonical}
+                    value={termCanonical(term)}
                     onChange={e => {
                       const canonical = e.target.value;
                       // Keep the slug in step with `canonical` while it is still
@@ -132,10 +134,9 @@ export default function TermsPanel({ terms, onTermChange, highlightedName, onIns
                       // filled in" and "auto-filled" from "written by hand"
                       // without tracking which fields have been touched, so it
                       // survives a remount and a reload.
-                      const derived = term.slug === '' || term.slug === deriveSlugFromCanonical(term.canonical);
+                      const derived = term.slug === '' || term.slug === deriveSlugFromCanonical(termCanonical(term));
                       onTermChange({
-                        ...term,
-                        canonical,
+                        ...withCanonical(term, canonical),
                         slug: derived ? deriveSlugFromCanonical(canonical) : term.slug,
                       });
                     }}
@@ -143,8 +144,8 @@ export default function TermsPanel({ terms, onTermChange, highlightedName, onIns
                 </td>
                 <td>
                   <StringListEditor
-                    items={term.synonyms}
-                    onChange={items => onTermChange({ ...term, synonyms: items })}
+                    items={termSynonyms(term)}
+                    onChange={items => onTermChange(withSynonyms(term, items))}
                   />
                 </td>
               </tr>

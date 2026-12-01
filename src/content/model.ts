@@ -1,3 +1,5 @@
+import type { TermVariant } from '@youproof.org/content-model';
+
 // ─── Shared primitives ────────────────────────────────────────────────────────
 
 export type NodeType =
@@ -26,9 +28,11 @@ export interface Term {
   // falls back to the term's key, so the editor must be able to represent it.
   slug: string;
   display: string;
-  canonical: string;
-  synonyms: string[];
-  parent: Definition | Theorem | Remark;
+  // The key of the variant that is the term's canonical form. Its synonyms are the
+  // variants marked `synonym: true`.
+  default: string;
+  variants: Record<string, TermVariant>;
+  parent: Definition | Theorem | Proof | Remark;
 }
 
 // ─── Reference target ─────────────────────────────────────────────────────────
@@ -222,6 +226,7 @@ export interface Theorem extends EntityLabelFields, ClaimLabelFields {
 export interface Proof extends EntityLabelFields {
   id: string; filePath: string; type: 'proof';
   name: string; namespacePath: string; locale: string;
+  terms: Term[];
   references: FileReferences;
   body: ContentBlock[];
   remarks: Remark[];

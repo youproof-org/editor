@@ -4,7 +4,8 @@ import {
 import { groupKeys, type DisplayTemplateCollection } from '@youproof.org/display-templates';
 import type { DisplayTemplateChoice, ReferenceChoices, ReferenceTargetChoice } from '../protocol/contentTypes';
 import { REFERENCE_TOKEN_RE } from '../protocol/referenceToken';
-import type { ContentBlock, Definition, LoadedContent, Remark, Theorem } from './model';
+import { termCanonical, termSynonyms } from '../protocol/termWords';
+import type { ContentBlock, LoadedContent } from './model';
 import { editorOutline, type ReferenceResolution } from './numbering';
 
 const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -80,8 +81,6 @@ function claimExcerpt(content: string): string | undefined {
   return plain.length > 80 ? `${plain.slice(0, 79).trimEnd()}…` : plain;
 }
 
-type TermOwner = Definition | Theorem | Remark;
-
 /**
  * Everything the loaded content holds that a reference can target, under the path
  * the site's graph keys it by, which is the key set of the editor's numbering: an
@@ -151,15 +150,15 @@ export function buildReferenceChoices(content: LoadedContent, resolution: Refere
         ...(excerpt ? { title: excerpt } : {}),
       });
     }
-    if (entity.type === 'proof') continue;
-    for (const term of (entity as TermOwner).terms) {
+    for (const term of entity.terms) {
       const path = fqnJoin(fqn, 'term', term.name);
       const texts = [...(usage.texts.get(path) ?? new Map<string, number>())]
         .sort((a, b) => b[1] - a[1])
         .map(([text, uses]) => ({ text, uses }));
+      const synonyms = termSynonyms(term);
       add({
-        path, kind: 'term', id: term.id, label: term.canonical || term.name, owner: label,
-        ...(term.synonyms.length > 0 ? { synonyms: [...term.synonyms] } : {}),
+        path, kind: 'term', id: term.id, label: termCanonical(term) || term.name, owner: label,
+        ...(synonyms.length > 0 ? { synonyms } : {}),
         ...(texts.length > 0 ? { texts } : {}),
       });
     }

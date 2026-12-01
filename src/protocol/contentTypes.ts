@@ -1,3 +1,5 @@
+import type { TermVariant } from '@youproof.org/content-model';
+
 // ─── Sidebar tree ──────────────────────────────────────────────────────────────
 
 export type NodeType =
@@ -42,7 +44,7 @@ interface SaveObjectBase { id: string; }
 
 export interface SaveDefinitionObjectRequest extends SaveObjectBase { entityType: 'definition'; body: ContentBlock[]; terms: ContentTerm[]; label?: string; claimLabel?: string; }
 export interface SaveTheoremObjectRequest    extends SaveObjectBase { entityType: 'theorem';    body: ContentBlock[]; terms: ContentTerm[]; label?: string; claimLabel?: string; }
-export interface SaveProofObjectRequest      extends SaveObjectBase { entityType: 'proof';      body: ContentBlock[]; label?: string; }
+export interface SaveProofObjectRequest      extends SaveObjectBase { entityType: 'proof';      body: ContentBlock[]; terms: ContentTerm[]; label?: string; }
 export interface SaveRemarkObjectRequest     extends SaveObjectBase { entityType: 'remark';     body: ContentBlock[]; terms: ContentTerm[]; label?: string; claimLabel?: string; }
 export interface SaveSectionObjectRequest    extends SaveObjectBase { entityType: 'section';    body: ContentBlock[]; }
 export interface SaveChapterObjectRequest    extends SaveObjectBase {
@@ -164,14 +166,23 @@ export type ContentBlock =
 
 // ─── Term types ───────────────────────────────────────────────────────────────
 
-export interface ContentTerm      { id: string; name: string; slug: string; display: string; canonical: string; synonyms: string[]; }
+/**
+ * A term as its file has it: its words are variants in the label registry's
+ * variant shape, `default` names the one that is its canonical form, and those
+ * marked `synonym: true` are the names the glossary lists beside it.
+ */
+export interface ContentTerm {
+  id: string; name: string; slug: string; display: string;
+  default: string;
+  variants: Record<string, TermVariant>;
+}
 
 // ─── Content object data (discriminated by type) ──────────────────────────────
 
 // `hasReferencesDictionary` flags a file that still has the keyed `references`
 // dictionary the site now rejects, so the panel can say why saving is refused.
 interface ContentObjectBase { id: string; name: string; title?: string; selectedId: string | null; hasReferencesDictionary?: boolean; }
-export type { KbEntityType } from '@youproof.org/content-model';
+export type { KbEntityType, TermVariant, InflectedForm } from '@youproof.org/content-model';
 export interface EntityLabelVariant { key: string; canonical: string; }
 export interface EntityTypeLabels   { default: string; variants: EntityLabelVariant[]; }
 
@@ -192,7 +203,7 @@ export interface ContentTheoremData extends ContentObjectBase, ContentEntityLabe
 }
 export interface ContentProofData extends ContentObjectBase, ContentEntityLabelFields {
   type: 'proof'; namespacePath: string;
-  body: ContentBlock[];
+  terms: ContentTerm[]; body: ContentBlock[];
 }
 export interface ContentRemarkData extends ContentObjectBase, ContentEntityLabelFields, ContentClaimLabelFields {
   type: 'remark'; namespacePath: string;

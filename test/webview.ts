@@ -12,3 +12,4 @@ export * from '../media/src/editor/referencePopupPlacement';
 export * from '../media/src/editor/referencePopupState';
 export { undoDepth } from '@codemirror/commands';
 export * from '../media/src/editor/labelPickerState';
+export * from '../media/src/editor/termWordEditing';

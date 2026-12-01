@@ -97,7 +97,7 @@ export function editorOutline(content: LoadedContent): { outline: ContentOutline
       label: entity.label,
       claimLabel: 'claimLabel' in entity ? entity.claimLabel : undefined,
       body: blocks(entity.body),
-      terms: 'terms' in entity ? entity.terms.map((term) => term.name) : [],
+      terms: 'terms' in entity ? entity.terms.map((term) => ({ key: term.name, default: term.default, variants: term.variants })) : [],
       attached: entity.type === 'remark' && attached.has(entity),
     });
   }

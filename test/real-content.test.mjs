@@ -125,7 +125,7 @@ test('the reference popup offers every target the real references use, under the
       }
     }
   }
-  const kindOf = (obj) => obj.type ?? obj.blockType ?? (Array.isArray(obj.synonyms) ? 'term' : undefined)
+  const kindOf = (obj) => obj.type ?? obj.blockType ?? (obj.variants ? 'term' : undefined)
   const misnamed = choices.targets.filter((target) => {
     const obj = content.idToObject.get(target.id)
     return !obj || obj.name !== parseRefTarget(target.path, 'target').name || kindOf(obj) !== target.kind

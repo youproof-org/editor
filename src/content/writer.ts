@@ -2,6 +2,7 @@ import * as yaml from 'js-yaml';
 import { isDeepStrictEqual } from 'util';
 import { normalizeStrings } from './normalize';
 import { referencesSection } from './references';
+import type { InflectedForm, TermVariant } from '@youproof.org/content-model';
 
 /**
  * How a save writes a content file: the keys in their type's order, the strings
@@ -20,6 +21,42 @@ export function contentFileText(yamlDoc: Record<string, unknown>, type: string, 
     { lineWidth: 120, noCompatMode: true },
   ), literals);
   return referencesSource ? withReferencesSection(dumped, referencesSource) : dumped;
+}
+
+export interface WrittenTerm {
+  name: string;
+  slug: string;
+  display: string;
+  default: string;
+  variants: Record<string, TermVariant>;
+}
+
+/**
+ * A file's `terms` map, each term as `slug`, `display`, `default` and `variants`,
+ * and each variant as `canonical`, `synonym` and `cases`, in that order. An empty
+ * slug or display is left out: the site falls back to the map key for a slug, and
+ * `slug: ''` would be rejected. A variant's `synonym` and `cases` are written only
+ * when it has them.
+ */
+export function termsYaml(terms: readonly WrittenTerm[]): Record<string, unknown> {
+  return Object.fromEntries(terms.map((term) => [term.name, {
+    ...(term.slug ? { slug: term.slug } : {}),
+    ...(term.display ? { display: term.display } : {}),
+    default: term.default,
+    variants: Object.fromEntries(Object.entries(term.variants).map(([key, variant]) => [key, variantYaml(variant)])),
+  }]));
+}
+
+function variantYaml(variant: TermVariant): Record<string, unknown> {
+  return {
+    canonical: variant.canonical,
+    ...(typeof variant.synonym === 'boolean' ? { synonym: variant.synonym } : {}),
+    ...(variant.cases ? { cases: Object.fromEntries(Object.entries(variant.cases).map(([key, form]) => [key, formYaml(form)])) } : {}),
+  };
+}
+
+function formYaml(form: InflectedForm): Record<string, unknown> {
+  return { base: form.base, ...(form.suffix !== undefined ? { suffix: form.suffix } : {}) };
 }
 
 /** The types whose files the editor saves. */

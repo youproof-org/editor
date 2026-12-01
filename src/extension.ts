@@ -4,6 +4,7 @@ import { MessageServer } from './protocol/messageServer';
 import { SidebarProvider } from './views/sidebarProvider';
 import { PanelManager } from './views/panelManager';
 import { loadContent } from './content/loader';
+import { labelCases } from '@youproof.org/content-model';
 import { setLocales } from './content/locales';
 import { readServicesData, ServicesDataError, type ServicesData } from './content/servicesData';
 import {
@@ -73,9 +74,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   function getContent(): LoadedContent {
     if (!contentCache) {
-      const { localeConfig } = getServices();
+      const { localeConfig, labelRegistry } = getServices();
+      const locale = activeLocale ?? localeConfig.defaultLocale;
       contentCache = loadContent(
-        resolveContentRoot(context), activeLocale ?? localeConfig.defaultLocale, localeConfig.locales[0], getDisplayTemplates().collection,
+        resolveContentRoot(context), locale, localeConfig.locales[0], getDisplayTemplates().collection,
+        labelRegistry ? labelCases(labelRegistry, locale) : undefined,
       );
       reportNumberingProblems(contentCache);
       reportReferenceProblems(contentCache);
