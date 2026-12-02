@@ -35,7 +35,7 @@ const {
   serializeTerms, updateModelTerms,
   serializeBlocks, updateModelBlocks,
   loadContent,
-  referencesSection,
+  referencesSection, referencesSectionFor,
   heldReferences, heldReferenceItems, findReferenceTokens,
 } = await import('../out/test/host.js')
 const { rewrapContentFile } = await import('../out/content-writer.js')
@@ -577,6 +577,13 @@ test('a rewrap writes a folded multi-line formula back as a literal block, its l
   assert.notEqual(folded, FORMULA_THEOREM)
   assert.deepEqual(yaml.load(folded), yaml.load(FORMULA_THEOREM))
   assert.equal(rewrapContentFile(folded), FORMULA_THEOREM)
+})
+
+test('a list value is plain where YAML reads it back as the same text, a leading digit included, and quoted otherwise', () => {
+  const line = (value) => referencesSectionFor([{ variant: value, target: 'x' }]).split('\n')[1]
+  assert.equal(line('0-egesz-szam'), '  - { variant: 0-egesz-szam, target: x }')
+  assert.equal(line('3 pont'), '  - { variant: 3 pont, target: x }')
+  for (const value of ['1', '2.5', '2026-12-02', 'on', 'n']) assert.equal(line(value), `  - { variant: '${value}', target: x }`)
 })
 
 test('the references section is the key and its lines, up to the next top-level key', () => {
