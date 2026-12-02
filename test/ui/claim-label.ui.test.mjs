@@ -27,32 +27,40 @@ function contentWithClaimReference() {
   return dir
 }
 
-test('the claim noun dropdown writes claim-label, removes it for the default, and a claim reference follows it', async (t) => {
+test('the claim noun dropdown writes claim-label, removes it for the default, and a claim reference and its popup\'s previews follow it', async (t) => {
   const content = contentWithClaimReference()
   const s = await openSession({ content })
   t.after(async () => { await s.close(); rmSync(content, { recursive: true, force: true }) })
 
+  const before = s.read(PRIM)
   const tetelek = await s.open('Tételek', { permanent: true })
   assert.equal((await tokenTexts(tetelek))[2], '[1. állítás]')
 
   const prim = await s.open('Prím', { permanent: true })
   const picker = prim.locator('.claim-label-picker')
   assert.equal(await picker.inputValue(), 'statement')
+  assert.equal(await picker.locator('option:checked').innerText(), 'állítás (statement), default')
 
   await picker.selectOption('ring-axiom')
+  assert.equal(await picker.locator('option:checked').innerText(), 'gyűrűaxióma (ring-axiom)')
   await save(prim)
   const keys = Object.keys(yaml.load(s.read(PRIM)))
   assert.equal(keys[keys.indexOf('title') + 1], 'claim-label')
   assert.match(s.read(PRIM), /^claim-label: ring-axiom$/m)
   await waitFor(async () => (await tokenTexts(tetelek))[2] === '[1. gyűrűaxióma]')
+  await tetelek.locator('.cm-yp-ref', { hasText: 'gyűrűaxióma' }).click()
+  const preview = tetelek.locator('.ref-popup-list .ref-popup-row', { has: tetelek.locator('.ref-popup-name', { hasText: /^claim-noun$/ }) })
+  await waitFor(async () => /\[1\. gyűrűaxióma\]/.test(await preview.innerText()))
+  await tetelek.keyboard.press('Escape')
 
   await picker.selectOption('statement')
   await save(prim)
   assert.doesNotMatch(s.read(PRIM), /claim-label/)
   await waitFor(async () => (await tokenTexts(tetelek))[2] === '[1. állítás]')
+  assert.deepEqual(yaml.load(s.read(PRIM)), yaml.load(before), 'the default writes the data back as it was')
 })
 
-test('the claim noun dropdown is not on an entity without claims, and shows an unknown value', async (t) => {
+test('the claim noun dropdown is not on an entity without claims, appears when a claim block is added, and shows an unknown value', async (t) => {
   const s = await openSession()
   t.after(() => s.close())
 
@@ -65,5 +73,13 @@ test('the claim noun dropdown is not on an entity without claims, and shows an u
   const picker = prim.locator('.claim-label-picker')
   assert.equal(await picker.inputValue(), 'no-such-noun')
   assert.match(await picker.getAttribute('class'), /field-input--invalid/)
-  assert.match((await prim.locator('.field-hint').allInnerTexts()).join('\n'), /no-such-noun is not a claim label in hu/)
+  assert.match((await prim.locator('.field-hint').allInnerTexts()).join('\n'), /no-such-noun is not a claim label in hu\. The site build rejects it\./)
+
+  const theorem = await s.open('A számelmélet alaptétele')
+  assert.equal(await theorem.locator('.claim-label-picker').count(), 0)
+  const slot = theorem.locator('.insertion-slot').last()
+  await slot.hover()
+  await slot.locator('.insertion-btn').click()
+  await theorem.getByRole('button', { name: 'Claim', exact: true }).click()
+  await waitFor(async () => (await theorem.locator('.claim-label-picker').count()) === 1)
 })

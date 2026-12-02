@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
-const ORIGIN = 'http://vscode-webview.test'
+const ORIGIN = 'https://vscode-webview.test'
 
 const THEME = `:root {
   --vscode-font-family: -apple-system, "Segoe UI", sans-serif; --vscode-font-size: 13px;
