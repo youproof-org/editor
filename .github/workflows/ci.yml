@@ -19,6 +19,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: editor
@@ -69,6 +70,8 @@ jobs:
 
       - name: Unit tests
         run: npm test
+        timeout-minutes: 2
 
       - name: Browser tests
         run: npm run test:ui
+        timeout-minutes: 3
