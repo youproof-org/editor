@@ -4,12 +4,12 @@
 // its token and writes the list from the text on save, so an unedited file must
 // number its tokens as the file did and write the list back as it was.
 //
-// Opt-in, since the content lives in another repo:
-//   YOUPROOF_CONTENT_DIR=../content/content npm test
-// The label registry is read from SERVICES_DIR, or the services folder beside this repo.
+// The content is read from YOUPROOF_CONTENT_DIR, or the content folder of a content
+// checkout beside this repo; with neither, the tests are skipped, as in CI. The label
+// registry is read from SERVICES_DIR, or the services folder beside this repo.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,13 +25,14 @@ Module._load = function (request, ...rest) {
 const {
   loadContent, saveFromModel, serializeBlocks, updateModelBlocks, referencesSection, referencesSectionFor,
   fileReferenceTexts, inlineTokens, readServicesData, readDisplayTemplates, readRulesets,
-  numberContent, buildReferenceChoices, parseRefTarget, encodeReferenceToken, resolveReferenceToken,
+  numberContent, buildReferenceChoices, parseRefTarget, encodeReferenceToken, resolveReferenceToken, rewrapContentFile,
 } = await import('../out/test/host.js')
 
-const contentDir = process.env.YOUPROOF_CONTENT_DIR
-const servicesDir = process.env.SERVICES_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'services')
+const besideThisRepo = (...parts) => path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', ...parts)
+const contentDir = process.env.YOUPROOF_CONTENT_DIR || (existsSync(besideThisRepo('content', 'content')) ? besideThisRepo('content', 'content') : undefined)
+const servicesDir = process.env.SERVICES_DIR || besideThisRepo('services')
 const locale = process.env.YOUPROOF_LOCALE || 'hu'
-const skip = !contentDir && 'set YOUPROOF_CONTENT_DIR to a content checkout'
+const skip = !contentDir && 'no content checkout: set YOUPROOF_CONTENT_DIR, or check content out beside this repo'
 
 const KIND = { chapter: 'chapter', section: 'section', definition: 'entity', theorem: 'entity', proof: 'entity', remark: 'entity' }
 const BLOCK_FIELDS = ['body', 'abstract', 'prerequisiteWarning', 'prologue', 'epilogue']
@@ -79,6 +80,40 @@ test('saving every real content file unedited keeps it byte for byte, its refere
   assert.deepEqual(problems, [])
   assert.equal(identical, files, 'a save that changes nothing keeps every file byte for byte')
   assert.ok(withList > 0, 'the checkout has references lists')
+})
+
+// A save that changes a file's data writes the whole file in the editor's style. A file
+// written in another style, such as by a content migration that didn't refold its text,
+// would show that restyling as a diff the author never made.
+test('every real content file is already written as an editor save writes it', { skip }, (t) => {
+  const files = []
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith('.yaml')) files.push(full)
+    }
+  }
+  walk(path.resolve(contentDir))
+  let checked = 0
+  const restyled = []
+  for (const file of files) {
+    const before = readFileSync(file, 'utf8')
+    const rel = path.relative(contentDir, file)
+    let after
+    try {
+      after = rewrapContentFile(before)
+    } catch (error) {
+      restyled.push(`${rel}: ${error.message}`)
+      continue
+    }
+    if (after === null) continue
+    checked++
+    if (after !== before) restyled.push(`${rel}: an editor save would restyle it`)
+  }
+  t.diagnostic(`${checked} files checked`)
+  assert.ok(checked > 0, 'the checkout has files the editor saves')
+  assert.deepEqual(restyled, [], 'rewrite these files with the editor writer, for example with rewrapContentFile')
 })
 
 test('every real content file loads without reference problems, and its list is written in the style the file has', { skip }, (t) => {

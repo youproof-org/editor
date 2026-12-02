@@ -14,6 +14,6 @@ export * from '../src/content/selfReference';
 export { linkSegments } from '@youproof.org/display-templates';
 export { groupKeys, readReferences } from '@youproof.org/display-templates';
 export { parseRefTarget } from '@youproof.org/content-model';
-export { termsYaml } from '../src/content/writer';
+export { rewrapContentFile, termsYaml } from '../src/content/writer';
 export * from '../src/content/termReferences';
 export * from '../src/views/termFormRequests';
