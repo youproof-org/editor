@@ -1,7 +1,7 @@
 import * as yaml from 'js-yaml';
 import { isDeepStrictEqual } from 'util';
 import { normalizeStrings } from './normalize';
-import { referencesSection } from './references';
+import { flowValue, referencesSection } from './references';
 import type { InflectedForm, TermVariant } from '@youproof.org/content-model';
 
 /**
@@ -16,11 +16,55 @@ export function contentFileText(yamlDoc: Record<string, unknown>, type: string, 
   if (referencesSource) doc['references'] = REFERENCES_PLACEHOLDER;
   else delete doc['references'];
   const literals: string[] = [];
-  const dumped = withLiteralBlocks(yaml.dump(
-    withLiteralPlaceholders(normalizeStrings(reorderYamlKeys(doc, type)), literals) as Record<string, unknown>,
+  const flows: string[] = [];
+  const normalized = withCaseFlowPlaceholders(normalizeStrings(reorderYamlKeys(doc, type)), flows);
+  const dumped = withCaseFlows(withLiteralBlocks(yaml.dump(
+    withLiteralPlaceholders(normalized, literals) as Record<string, unknown>,
     { lineWidth: 120, noCompatMode: true },
-  ), literals);
+  ), literals), flows);
   return referencesSource ? withReferencesSection(dumped, referencesSource) : dumped;
+}
+
+// A term variant's cases are written one form per line in flow style, as the content
+// repo writes them, so each form is dumped as a placeholder and put back after the dump.
+const FLOW_PLACEHOLDER = 'yp-editor-flow-';
+
+function withCaseFlowPlaceholders(doc: unknown, flows: string[]): unknown {
+  const terms = (doc as Record<string, unknown>)['terms'];
+  if (terms === null || typeof terms !== 'object') return doc;
+  const mapValues = (map: unknown, fn: (value: unknown) => unknown): unknown =>
+    map !== null && typeof map === 'object' && !Array.isArray(map)
+      ? Object.fromEntries(Object.entries(map as Record<string, unknown>).map(([key, value]) => [key, fn(value)]))
+      : map;
+  const withFlowCases = (variant: unknown): unknown => {
+    if (variant === null || typeof variant !== 'object' || !('cases' in variant)) return variant;
+    return {
+      ...(variant as Record<string, unknown>),
+      cases: mapValues((variant as Record<string, unknown>)['cases'], (form) => {
+        if (form === null || typeof form !== 'object' || Array.isArray(form)) return form;
+        flows.push(flowValue(form));
+        return FLOW_PLACEHOLDER + (flows.length - 1);
+      }),
+    };
+  };
+  const withTermFlows = (term: unknown): unknown =>
+    term !== null && typeof term === 'object' && 'variants' in term
+      ? { ...(term as Record<string, unknown>), variants: mapValues((term as Record<string, unknown>)['variants'], withFlowCases) }
+      : term;
+  return { ...(doc as Record<string, unknown>), terms: mapValues(terms, withTermFlows) };
+}
+
+function withCaseFlows(dumped: string, flows: string[]): string {
+  if (flows.length === 0) return dumped;
+  let placed = 0;
+  const text = dumped.replace(new RegExp(`^( *[^\\s:][^:]*): ${FLOW_PLACEHOLDER}(\\d+)$`, 'gm'), (_, lead: string, index: string) => {
+    placed++;
+    return `${lead}: ${flows[Number(index)]}`;
+  });
+  if (placed !== flows.length) {
+    throw new Error("A term's cases could not be put in their place in the file, so nothing was saved.");
+  }
+  return text;
 }
 
 export interface WrittenTerm {

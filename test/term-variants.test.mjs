@@ -142,6 +142,23 @@ test('an edited variant is written back through the panel, and the rest of the t
   assert.equal(term.default, 'egesz-szamok-kozotti-kongruencia')
 })
 
+test('a save that changes a term writes every case one form per line, as the content repo does', () => {
+  const root = fixture()
+  const before = read(root, DEF)
+  const content = loadContent(root, 'hu')
+  const { id, obj } = node(content, root, DEF)
+  const [wire] = serializeTerms(obj.terms)
+  const edited = { ...wire, variants: { ...wire.variants, kongruens: { canonical: 'kongruens', cases: { pl: { base: 'kongruens', suffix: 'ek' } } } } }
+  updateModelTerms(obj, [edited], content.idToObject)
+  saveFromModel(id, content)
+  const expected = before.replace(
+    '      kongruens:\n        canonical: kongruens\n',
+    '      kongruens:\n        canonical: kongruens\n        cases:\n          pl: { base: kongruens, suffix: ek }\n',
+  )
+  assert.notEqual(expected, before)
+  assert.equal(read(root, DEF), expected)
+})
+
 test('an unedited term saves the file unchanged', () => {
   const root = fixture()
   const before = read(root, DEF)

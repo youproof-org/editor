@@ -227,7 +227,8 @@ function flowScalar(value: string): string {
   return JSON.stringify(value);
 }
 
-function flowValue(value: unknown): string {
+/** A value as one line of YAML flow style. */
+export function flowValue(value: unknown): string {
   if (typeof value === 'string') return flowScalar(value);
   if (Array.isArray(value)) return `[${value.map(flowValue).join(', ')}]`;
   if (value !== null && typeof value === 'object') {
