@@ -43,6 +43,8 @@ test('a term reads as its display without brackets, or its word while it has non
     { text: 'Carmichael-szám', marked: true }, { text: 'nak', marked: false },
   ])
   assert.equal(termPlainText(PSEUDO), 'univerzális álprímnek vagy Carmichael-számnak')
+  assert.deepEqual(displayParts('gyűrűaxiómák'), [{ text: 'gyűrűaxiómák', marked: true }], 'a display with no brackets is marked whole, as on the site')
+  assert.deepEqual(displayParts('a [] b'), [{ text: 'a [] b', marked: true }], 'an empty bracket marks nothing, as on the site')
   assert.equal(termPlainText({ ...PRIME, display: '' }), 'prím')
 })
 

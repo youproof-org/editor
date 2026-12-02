@@ -74,11 +74,16 @@ export function findTermTokens(text: string): TermTokenMatch[] {
   }));
 }
 
-/** The term's display split into its parts, each bracketed part marked, as the site sets it in bold italic. */
+/**
+ * The term's display split into its parts, each bracketed part marked, as the site sets
+ * it in bold italic. A display with no bracketed part is marked whole, as on the site.
+ */
 export function displayParts(display: string): { text: string; marked: boolean }[] {
+  const brackets = [...display.matchAll(/\[([^\]]+)\]/g)];
+  if (brackets.length === 0) return display ? [{ text: display, marked: true }] : [];
   const parts: { text: string; marked: boolean }[] = [];
   let last = 0;
-  for (const match of display.matchAll(/\[([^\]]*)\]/g)) {
+  for (const match of brackets) {
     if (match.index! > last) parts.push({ text: display.slice(last, match.index), marked: false });
     parts.push({ text: match[1], marked: true });
     last = match.index! + match[0].length;
