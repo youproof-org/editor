@@ -3,12 +3,15 @@ import * as vscode from 'vscode';
 import { MessageServer } from './protocol/messageServer';
 import { SidebarProvider } from './views/sidebarProvider';
 import { PanelManager } from './views/panelManager';
+import { TermFormRequests } from './views/termFormRequests';
 import { loadContent } from './content/loader';
+import { labelCases } from '@youproof.org/content-model';
 import { setLocales } from './content/locales';
 import { readServicesData, ServicesDataError, type ServicesData } from './content/servicesData';
 import {
   describeDisplayTemplateErrors, DISPLAY_TEMPLATES_DIR, displayTemplatesFile, readDisplayTemplates, type DisplayTemplates,
 } from './content/displayTemplates';
+import { describeRulesetErrors, missingRulesets, readRulesets, rulesetsDir, type Rulesets } from './content/rulesets';
 import { describeNumberingProblems, numberContent, type ContentNumbering, type ReferenceResolution } from './content/numbering';
 import { describeLoadedReferenceProblems } from './content/references';
 import type { LoadedContent } from './content/model';
@@ -25,6 +28,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // first configured locale) on startup, switched by the per-locale reload buttons (see the reloadModel handler).
   let activeLocale: string | null = null;
   let displayTemplates: DisplayTemplates | null = null;
+  let rulesets: Rulesets | null = null;
   let reportedNumberingProblems: string | undefined;
   let numbering: ContentNumbering | null = null;
 
@@ -62,6 +66,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const problem = describeDisplayTemplateErrors(loaded);
     if (problem) vscode.window.showErrorMessage(problem);
     displayTemplates = loaded;
+    if (rulesets?.locale === loaded.locale) reportMissingRulesets(loaded, rulesets);
     referenceDisplaysChanged();
     return loaded;
   }
@@ -71,11 +76,34 @@ export function activate(context: vscode.ExtensionContext): void {
     return displayTemplates?.locale === locale ? displayTemplates : reloadDisplayTemplates();
   }
 
+  function reportMissingRulesets(templates: DisplayTemplates, loaded: Rulesets): void {
+    const problem = describeRulesetErrors({ ...loaded, errors: [] }, missingRulesets(templates.collection, loaded));
+    if (problem) vscode.window.showErrorMessage(problem);
+  }
+
+  function reloadRulesets(): Rulesets {
+    const { localeConfig } = getServices();
+    const loaded = readRulesets(resolveContentRoot(context), activeLocale ?? localeConfig.defaultLocale, localeConfig.locales);
+    const missing = displayTemplates?.locale === loaded.locale ? missingRulesets(displayTemplates.collection, loaded) : [];
+    const problem = describeRulesetErrors(loaded, missing);
+    if (problem) vscode.window.showErrorMessage(problem);
+    rulesets = loaded;
+    referenceDisplaysChanged();
+    return loaded;
+  }
+
+  function getRulesets(): Rulesets {
+    const locale = activeLocale ?? getServices().localeConfig.defaultLocale;
+    return rulesets?.locale === locale ? rulesets : reloadRulesets();
+  }
+
   function getContent(): LoadedContent {
     if (!contentCache) {
-      const { localeConfig } = getServices();
+      const { localeConfig, labelRegistry } = getServices();
+      const locale = activeLocale ?? localeConfig.defaultLocale;
       contentCache = loadContent(
-        resolveContentRoot(context), activeLocale ?? localeConfig.defaultLocale, localeConfig.locales[0], getDisplayTemplates().collection,
+        resolveContentRoot(context), locale, localeConfig.locales[0], getDisplayTemplates().collection,
+        labelRegistry ? labelCases(labelRegistry, locale) : undefined,
       );
       reportNumberingProblems(contentCache);
       reportReferenceProblems(contentCache);
@@ -92,7 +120,12 @@ export function activate(context: vscode.ExtensionContext): void {
   function getReferenceResolution(): ReferenceResolution | string {
     const { labelRegistry } = getServices();
     if (!labelRegistry) return 'The label registry could not be read, so references can\'t be rendered until it is fixed.';
-    return { numbering: getNumbering(), templates: getDisplayTemplates().collection, registry: labelRegistry };
+    return {
+      numbering: getNumbering(),
+      templates: getDisplayTemplates().collection,
+      rulesets: getRulesets().rulesets,
+      registry: labelRegistry,
+    };
   }
 
   // Shown when the problems change, so a save that leaves them as they were
@@ -119,11 +152,13 @@ export function activate(context: vscode.ExtensionContext): void {
     try {
       reloadServices();
       reloadDisplayTemplates();
+      reloadRulesets();
     } catch (err) {
       if (err instanceof ServicesDataError) vscode.window.showErrorMessage(err.message);
       else throw err;
     }
     watchDisplayTemplates();
+    watchRulesets();
   }
 
   function watchDisplayTemplates(): void {
@@ -140,12 +175,27 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(watcher);
   }
 
+  // Any file in the folder, since one the site would refuse by its name is reported too.
+  function watchRulesets(): void {
+    const dir = vscode.Uri.file(rulesetsDir(resolveContentRoot(context)));
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(dir, '*'));
+    const onChange = (): void => {
+      if (services) reloadRulesets();
+    };
+    watcher.onDidChange(onChange);
+    watcher.onDidCreate(onChange);
+    watcher.onDidDelete(onChange);
+    context.subscriptions.push(watcher);
+  }
+
   const panelManager = new PanelManager(context, server, (nodeId) => {
     if (nodeId !== selectedId) {
       selectedId = nodeId;
       server.notify('contentObjectSelected', { id: nodeId });
     }
   }, (id) => getContent().idToObject.has(id));
+  const termForms = new TermFormRequests((ownerId, request) => panelManager.notifyPanel(ownerId, 'termFormRequested', request));
+  panelManager.onPanelClosed((nodeId) => termForms.panelClosed(nodeId));
 
   registerHandlers({
     server,
@@ -155,6 +205,7 @@ export function activate(context: vscode.ExtensionContext): void {
     getServices,
     reloadServices:    () => {
       displayTemplates = null;
+      rulesets = null;
       return reloadServices();
     },
     getSelectedId:     () => selectedId,
@@ -174,9 +225,12 @@ export function activate(context: vscode.ExtensionContext): void {
     setActiveLocale:   (l) => {
       activeLocale = l;
       getDisplayTemplates();
+      getRulesets();
     },
     getDisplayTemplates: () => getDisplayTemplates().collection,
+    getRulesets: () => getRulesets().rulesets,
     getReferenceResolution,
+    termForms,
   });
 
   context.subscriptions.push(

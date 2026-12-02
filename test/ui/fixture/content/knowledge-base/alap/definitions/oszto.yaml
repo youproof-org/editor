@@ -3,6 +3,21 @@ name: oszto
 slug: oszto
 locale: hu
 title: Osztó
+terms:
+  multiple:
+    slug: tobbszoros
+    display: '[többszörös]e vagy [sokszoros]a'
+    default: tobbszoros
+    variants:
+      tobbszoros:
+        canonical: többszörös
+        cases:
+          acc: { base: többszörös, suffix: t }
+      sokszoros:
+        canonical: sokszoros
+        synonym: true
 body:
   - type: narrative
     content: Az $a$ szám osztója $b$-nek, ha van olyan $c$, amelyre $ac = b$.
+  - type: narrative
+    content: Ekkor $b$ az $a$ [[multiple]].

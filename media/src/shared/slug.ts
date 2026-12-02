@@ -26,7 +26,7 @@ const ACCENTS: Record<string, string> = {
  * no rule reaches — four shortenings (`euklidészi függvény monotonitási
  * tulajdonsága` → `monotonitasi-tulajdonsag`) and two readings only a human makes
  * (`$\varphi$` → `fi`). So it fills an untouched field and then gets out of the
- * way — see TermsPanel.
+ * way — see setVariantWord in media/src/editor/termPopupModel.ts.
  *
  * A claim's slug has NO equivalent here on purpose. It is the Hungarian
  * translation of an English `name` (`subring-contains-zero` →

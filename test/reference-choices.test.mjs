@@ -17,6 +17,7 @@ Module._load = function (request, ...rest) {
 
 const {
   loadContent, numberContent, readDisplayTemplates, buildReferenceChoices, registerHandlers, groupKeys, parseRefTarget,
+  resolveReferenceToken, encodeReferenceToken,
 } = await import('../out/test/host.js')
 
 const form = (word) => ({ canonical: word, cases: { ine: { base: word, suffix: 'ben' } } })
@@ -53,6 +54,14 @@ chapters:
       separator: ', '
       last-separator: ' és '
 
+term-label:
+  targets: [term]
+  template: '[{target.label.canonical}]'
+
+term-label-ine:
+  targets: [term]
+  template: '[{base(''ine'', target.label)}]{suffix(''ine'', target.label)}'
+
 each-label:
   targets: [definition, theorem]
   list:
@@ -79,7 +88,8 @@ const PRIME = 'definitions.a.terms.prime'
  * definition a, which defines the term `prime` and lists remark r; s2 embeds
  * theorem t with its proof p, and definition b, whose body has two claims and a
  * third inside a subsection. Remark `free` is listed by nothing. s3 cites the term
- * three times with two texts, and uses the templates.
+ * four times, by its default variant once and by `prim` three times, and uses the
+ * templates.
  */
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'yp-choices-'))
@@ -99,28 +109,30 @@ name: s3
 locale: xx
 title: Harmadik szakasz
 references:
-  - { text: '[prím]', target: ${PRIME} }
-  - { text: '[prímszám]', target: ${PRIME} }
-  - { text: '[prím]', target: ${PRIME} }
+  - { display: term-label, target: ${PRIME} }
+  - { display: term-label, variant: prim, target: ${PRIME} }
+  - { display: term-label-ine, variant: prim, target: ${PRIME} }
+  - { display: term-label-ine, variant: prim, target: ${PRIME} }
   - { display: index-label, target: theorems.t }
   - { display: index-label, target: definitions.b }
   - { display: chapters, targets: [books.konyv.chapters.egy, books.konyv.chapters.ketto] }
   - { display: each-label, targets: [definitions.a, theorems.t] }
 body:
   - type: narrative
-    content: '[0], [1], [2], [3], [4], [5], [6].'
+    content: '[0], [1], [2], [3], [4], [5], [6], [7].'
 `)
 
   const ns = path.join(root, 'knowledge-base', 'proba')
   yamlFile(ns, 'namespace.yaml', 'type: namespace\nname: proba\nlocale: xx\ntitle: Próba\n')
   const entity = (folder, name, extra = '', body = '  - type: narrative\n    content: Szöveg.\n') =>
     yamlFile(path.join(ns, folder), `${name}.yaml`, `type: ${folder.slice(0, -1)}\nname: ${name}\nlocale: xx\n${extra}body:\n${body}`)
-  entity('definitions', 'a', 'title: Prím\nremarks:\n  - r\nterms:\n  prime:\n    canonical: prímszám\n    synonyms: [prím]\n')
+  entity('definitions', 'a', 'title: Prím\nremarks:\n  - r\nterms:\n  prime:\n    default: primszam\n    variants:\n' +
+    '      primszam: { canonical: prímszám }\n      prim: { canonical: prím, synonym: true, cases: { ine: { base: prím, suffix: ben } } }\n      primtulajdonsag: { canonical: prímtulajdonság }\n')
   entity('definitions', 'b', 'title: B\nlabel: axiom\n',
     '  - type: claim\n    name: elso\n    content: Az **első** állítás $x$.\n  - type: claim\n    name: masodik\n    content: Második.\n' +
     '  - type: subsection\n    title: Al\n    blocks:\n      - type: claim\n        name: belso\n        content: Belső.\n')
   entity('theorems', 't', 'title: T\nproofs:\n  - p\n')
-  entity('proofs', 'p')
+  entity('proofs', 'p', 'terms:\n  euclid:\n    default: euklideszi-algoritmus\n    variants:\n      euklideszi-algoritmus: { canonical: euklideszi algoritmus }\n')
   entity('remarks', 'r')
   entity('remarks', 'free')
   yamlFile(path.join(root, 'display-templates'), 'display-templates.xx.yaml', TEMPLATES)
@@ -149,6 +161,7 @@ test('every target is listed under the path the site keys it by, in reading orde
     'books.konyv.chapters.egy.sections.s2',
     'theorems.t',
     'theorems.t.proofs.p',
+    'theorems.t.proofs.p.terms.euclid',
     'definitions.b',
     'definitions.b.claims.elso',
     'definitions.b.claims.masodik',
@@ -171,7 +184,11 @@ test('labels, owners, positions and group keys are the ones the resolution uses'
   assert.deepEqual(pick('theorems.t.proofs.p', 'label', 'owner'), { label: 'Bizonyítás', owner: '1.2. Tétel' })
   assert.deepEqual(pick('definitions.b.claims.masodik', 'kind', 'label', 'owner'), { kind: 'claim', label: '2.', owner: '1.3. Axióma' })
   assert.equal(targets.get('definitions.b.claims.elso').title, 'Az első állítás $x$.')
-  assert.deepEqual(pick(PRIME, 'kind', 'label', 'owner', 'synonyms'), { kind: 'term', label: 'prímszám', owner: '1.1. Definíció', synonyms: ['prím'] })
+  assert.deepEqual(pick(PRIME, 'kind', 'label', 'owner', 'defaultVariant'), { kind: 'term', label: 'prímszám', owner: '1.1. Definíció', defaultVariant: 'primszam' })
+  assert.equal(targets.get(PRIME).ownerId, targets.get('definitions.a').id, 'a term names the entity that defines it')
+  assert.deepEqual(pick('theorems.t.proofs.p.terms.euclid', 'kind', 'label', 'owner', 'ownerId'),
+    { kind: 'term', label: 'euklideszi algoritmus', owner: 'Bizonyítás', ownerId: targets.get('theorems.t.proofs.p').id })
+  assert.ok(!('texts' in targets.get(PRIME)) && !('synonyms' in targets.get(PRIME)), 'the variants replace the link texts and the synonyms')
   for (const target of choices.targets) {
     assert.equal(target.position, numbering.index.positions.get(target.path), target.path)
     assert.deepEqual(target.groups, groupKeys(parseRefTarget(target.path, 't'), numbering.index, REGISTRY), target.path)
@@ -180,21 +197,42 @@ test('labels, owners, positions and group keys are the ones the resolution uses'
   assert.equal(targets.get('definitions.b.claims.elso').groups.parent, 'definitions.b')
 })
 
-test('template uses are counted per kinds of targets, and term texts per term', () => {
+test('template uses are counted per kinds of targets, and the cases each reads from target.label', () => {
   const { choices } = choicesOf(fixture())
-  assert.deepEqual(choices.templates.map((t) => t.name), ['index-label', 'chapter-index', 'claim-index', 'chapters', 'each-label'])
+  assert.deepEqual(choices.templates.map((t) => t.name), ['index-label', 'chapter-index', 'claim-index', 'chapters', 'term-label', 'term-label-ine', 'each-label'])
   const template = (name) => choices.templates.find((t) => t.name === name)
   assert.deepEqual(template('index-label'), {
     name: 'index-label', targets: ['definition', 'theorem'], count: { min: 1, max: 1 }, list: false, order: 'sorted',
-    uses: { definition: 1, theorem: 1 },
+    uses: { definition: 1, theorem: 1 }, labelCases: [],
   })
   assert.deepEqual(template('chapters'), {
-    name: 'chapters', targets: ['chapter'], count: { min: 2 }, list: true, order: 'authored', uses: { chapter: 1 },
+    name: 'chapters', targets: ['chapter'], count: { min: 2 }, list: true, order: 'authored', uses: { chapter: 1 }, labelCases: [],
   })
+  assert.deepEqual([template('term-label').uses, template('term-label').labelCases], [{ term: 2 }, []])
+  assert.deepEqual([template('term-label-ine').uses, template('term-label-ine').labelCases], [{ term: 2 }, ['ine']])
   assert.deepEqual(template('each-label').uses, { 'definition+theorem': 1 })
   assert.equal(template('each-label').groupBy, 'label')
   assert.deepEqual(template('claim-index').uses, {})
-  assert.deepEqual(byPath(choices).get(PRIME).texts, [{ text: '[prím]', uses: 2 }, { text: '[prímszám]', uses: 1 }])
+})
+
+test('a term lists its variants in file order, with the cases each defines and the references that render it', () => {
+  const { choices } = choicesOf(fixture())
+  assert.deepEqual(byPath(choices).get(PRIME).variants, [
+    { key: 'primszam', canonical: 'prímszám', cases: [], uses: 1 },
+    { key: 'prim', canonical: 'prím', synonym: true, cases: ['ine'], uses: 3 },
+    { key: 'primtulajdonsag', canonical: 'prímtulajdonság', cases: [], uses: 0 },
+  ])
+})
+
+test('an unknown variant and a missing case are errors on the reference, as the site build reports them', () => {
+  const { resolution } = choicesOf(fixture())
+  const show = (item) => resolveReferenceToken(encodeReferenceToken(item).slice(2, -1), 'xx', resolution)
+  assert.deepEqual(show({ display: 'term-label-ine', variant: 'prim', target: PRIME }).segments.filter((s) => s.text !== ''), [
+    { kind: 'link', text: 'prím', target: PRIME }, { kind: 'text', text: 'ben' },
+  ])
+  assert.match(show({ display: 'term-label', variant: 'nincs', target: PRIME }).error, /has no variant 'nincs'/)
+  assert.match(show({ display: 'term-label-ine', target: PRIME }).error, /has no case 'ine' in its variant 'primszam'/)
+  assert.match(show({ display: 'index-label', variant: 'prim', target: 'theorems.t' }).error, /'variant'/)
 })
 
 test('a target the numbering withholds carries the reason', () => {
@@ -223,7 +261,7 @@ test('getReferenceChoices answers for a panel, and a sidebar pick reports the ca
   const { content, requests, notified } = handlers(fixture())
   const sectionId = [...content.idToFilePath.keys()].find((id) => content.idToObject.get(id).name === 's3')
   const choices = await requests.get('getReferenceChoices')({ id: sectionId })
-  assert.equal(choices.targets.length, 13)
+  assert.equal(choices.targets.length, 14)
   assert.equal(await requests.get('getReferenceChoices')({ id: sectionId }), choices, 'cached while the numbering is the same')
   await assert.rejects(requests.get('getReferenceChoices')({ id: 'nope' }), /Object not found/)
   for (const target of choices.targets) {

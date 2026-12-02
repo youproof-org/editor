@@ -7,9 +7,15 @@ terms:
   prime:
     slug: prim
     display: '[prím]'
-    canonical: prím
-    synonyms:
-      - prímszám
+    default: prim
+    variants:
+      prim:
+        canonical: prím
+      primszam:
+        canonical: prímszám
+        synonym: true
+        cases:
+          acc: { base: prímszám, suffix: ot }
 body:
   - type: narrative
     content: Egy szám [[prime]], ha csak eggyel és önmagával osztható.

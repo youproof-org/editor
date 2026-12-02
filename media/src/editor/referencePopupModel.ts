@@ -1,9 +1,11 @@
 import { isExternalTarget, parseFqn } from '@youproof.org/content-model';
 import { checkLinkText, targetCountError, type DisplayTemplate } from '@youproof.org/display-templates';
 import type {
-  DisplayTemplateChoice, ReferenceChoices, ReferenceTargetChoice, ReferenceTokenSegment,
+  AddTermFormRequest, DisplayTemplateChoice, ReferenceChoices, ReferenceTargetChoice, ReferenceTokenSegment, TermVariantChoice,
 } from '../shared/types';
 import { fold } from './textFold';
+
+export type { AddTermFormRequest };
 
 /** A target in the popup's draft: one the catalogue has, a URL, or a path the editor doesn't load. */
 export interface DraftTarget {
@@ -19,6 +21,8 @@ export interface ReferenceDraft {
   mode: 'template' | 'text';
   /** The chosen template, kept while the mode is text and while the targets don't suit it. */
   display?: string;
+  /** The variant a term template renders, absent for the term's default. */
+  variant?: string;
   text: string;
   targets: DraftTarget[];
 }
@@ -64,7 +68,7 @@ export function inReadingOrder(targets: readonly DraftTarget[]): DraftTarget[] {
 
 export type SearchHit =
   | { kind: 'self' }
-  | { kind: 'term'; text: string; target: ReferenceTargetChoice; uses?: number }
+  | { kind: 'term'; target: ReferenceTargetChoice; variant: TermVariantChoice }
   | { kind: 'target'; target: ReferenceTargetChoice }
   | { kind: 'url'; url: string }
   | { kind: 'path'; path: string; targetKind: string };
@@ -84,11 +88,11 @@ function numberedLabel(target: ReferenceTargetChoice): string {
 }
 
 /**
- * The popup's search over the catalogue. In order: the link texts other references
- * use for a term that start with the query, most used first; the terms whose
- * canonical form or a synonym starts with it; the numbered targets whose number
- * starts with it, then those with a word of the title or label that starts with it,
- * in reading order; and then everything that merely contains it, in the same order.
+ * The popup's search over the catalogue. In order: the term variants whose word
+ * starts with the query, the most used by references first; the numbered targets
+ * whose number starts with it, then those with a word of the title or label that
+ * starts with it, in reading order; and then everything that merely contains it,
+ * in the same order.
  * Case and accents don't matter. A URL gives one URL row and a path one row, the
  * catalogue's target when it has it. `*` gives the self-reference where there is one.
  */
@@ -118,24 +122,19 @@ export function searchReferenceTargets(choices: ReferenceChoices, query: string,
     seen.add(key);
     hits.push(hit);
   };
-  const termHit = (target: ReferenceTargetChoice, text: string, uses?: number) =>
-    push(`term:${target.path}:${text}`, { kind: 'term', text, target, ...(uses !== undefined ? { uses } : {}) });
-  const forms = (target: ReferenceTargetChoice) => [target.label, ...(target.synonyms ?? [])];
+  const variantHits = (matches: (word: string) => boolean) => terms
+    .flatMap((target) => (target.variants ?? []).filter((variant) => matches(normalize(variant.canonical))).map((variant) => ({ target, variant })))
+    .sort((a, b) => b.variant.uses - a.variant.uses)
+    .forEach(({ target, variant }) => push(`term:${target.path}:${variant.key}`, { kind: 'term', target, variant }));
 
-  terms.flatMap((target) => (target.texts ?? []).filter(({ text }) => normalize(text).startsWith(q)).map((text) => ({ target, ...text })))
-    .sort((a, b) => b.uses - a.uses)
-    .forEach(({ target, text, uses }) => termHit(target, text, uses));
-  for (const target of terms) for (const form of forms(target)) if (normalize(form).startsWith(q)) termHit(target, form);
+  variantHits((word) => word.startsWith(q));
   for (const target of numbered) if (normalize(numberedLabel(target)).startsWith(q)) push(`target:${target.path}`, { kind: 'target', target });
   for (const target of numbered) {
     if ([...words(target.title ?? ''), ...words(numberedLabel(target))].some((word) => word.startsWith(q))) {
       push(`target:${target.path}`, { kind: 'target', target });
     }
   }
-  for (const target of terms) {
-    for (const { text, uses } of target.texts ?? []) if (normalize(text).includes(q)) termHit(target, text, uses);
-    for (const form of forms(target)) if (normalize(form).includes(q)) termHit(target, form);
-  }
+  variantHits((word) => word.includes(q));
   for (const target of numbered) {
     if (normalize(numberedLabel(target)).includes(q) || normalize(target.title ?? '').includes(q)) {
       push(`target:${target.path}`, { kind: 'target', target });
@@ -185,6 +184,74 @@ export function candidateTemplates(templates: readonly DisplayTemplateChoice[], 
     .map(({ template }) => template);
 }
 
+// ─── Term variants ──────────────────────────────────────────────────────────────
+
+/** The template a term reference starts with: the bare word. */
+export const BARE_TERM_TEMPLATE = 'term-label';
+
+/** The variant a draft renders for a term target, by its key or the term's default, or undefined when the term lacks it. */
+export function draftVariant(choice: ReferenceTargetChoice, variant: string | undefined): TermVariantChoice | undefined {
+  const key = variant ?? choice.defaultVariant;
+  return choice.variants?.find((v) => v.key === key);
+}
+
+/** The `variant` a draft keeps for the key: none for the term's default. */
+export function variantKey(choice: ReferenceTargetChoice, key: string): string | undefined {
+  return key === choice.defaultVariant ? undefined : key;
+}
+
+/** The case keys the template reads from `target.label` that the variant doesn't define, in the order the template reads them. */
+export function missingCases(template: DisplayTemplateChoice, variant: TermVariantChoice): string[] {
+  return template.labelCases.filter((key) => !variant.cases.includes(key));
+}
+
+export interface TermTemplateRow {
+  template: DisplayTemplateChoice;
+  /** The cases the variant lacks for it; empty when it renders. */
+  missing: string[];
+}
+
+/**
+ * The templates for one term target rendered with `variant`: those it can render
+ * first, then those that read a case it lacks, each part the most used for terms
+ * first, ties in the collection's order.
+ */
+export function termTemplateRows(
+  templates: readonly DisplayTemplateChoice[], target: DraftTarget, variant: TermVariantChoice,
+): TermTemplateRow[] {
+  const rows = candidateTemplates(templates, [target]).map((template) => ({ template, missing: missingCases(template, variant) }));
+  return [...rows.filter((row) => row.missing.length === 0), ...rows.filter((row) => row.missing.length > 0)];
+}
+
+/** The template a term reference starts with: the bare word when it renders, else the first that does. */
+export function initialTermTemplate(rows: readonly TermTemplateRow[]): string | undefined {
+  const available = rows.filter((row) => row.missing.length === 0);
+  return (available.find((row) => row.template.name === BARE_TERM_TEMPLATE) ?? available[0])?.template.name;
+}
+
+/** The draft's one term target, with the variant it renders, when it has exactly one target and that is a term the catalogue has. */
+export function draftTerm(
+  draft: ReferenceDraft, byPath: ReadonlyMap<string, ReferenceTargetChoice>,
+): { choice: ReferenceTargetChoice; variant: TermVariantChoice | undefined } | undefined {
+  if (draft.targets.length !== 1) return undefined;
+  const choice = byPath.get(draft.targets[0].path);
+  return choice?.kind === 'term' ? { choice, variant: draftVariant(choice, draft.variant) } : undefined;
+}
+
+/**
+ * The request to add `caseKey` to the term's variant, and whether the entity that
+ * defines the term has to be opened first because it isn't the panel's own.
+ */
+export function addTermFormRequest(
+  choice: ReferenceTargetChoice, variant: string, caseKey: string, panelId: string,
+): { request: AddTermFormRequest; openOwnerFirst: boolean } {
+  const ownerId = choice.ownerId ?? panelId;
+  return {
+    request: { termId: choice.id, termPath: choice.path, ownerId, variant, caseKey },
+    openOwnerFirst: ownerId !== panelId,
+  };
+}
+
 /** The candidates whose name or preview text holds the filter, case and accents aside. */
 export function filterTemplates(
   candidates: readonly DisplayTemplateChoice[], filter: string, previewText: (name: string) => string | undefined,
@@ -207,8 +274,14 @@ export function canReorder(draft: ReferenceDraft, templates: readonly DisplayTem
   return draft.mode === 'template' && templates.find((t) => t.name === draft.display)?.order === 'authored';
 }
 
-/** Why the draft can't be confirmed yet, in the words of the site build's reader where it has them, or undefined. */
-export function draftProblem(draft: ReferenceDraft, templates: readonly DisplayTemplateChoice[]): string | undefined {
+/**
+ * Why the draft can't be confirmed yet, in the words of the site build's reader
+ * where it has them, or undefined. With the catalogue, a term template also needs
+ * the variant to exist and to define every case the template reads.
+ */
+export function draftProblem(
+  draft: ReferenceDraft, templates: readonly DisplayTemplateChoice[], byPath?: ReadonlyMap<string, ReferenceTargetChoice>,
+): string | undefined {
   if (draft.targets.length === 0) return 'Add a target.';
   const seen = new Set<string>();
   for (const target of draft.targets) {
@@ -224,7 +297,13 @@ export function draftProblem(draft: ReferenceDraft, templates: readonly DisplayT
   if (!draft.display) return 'Choose a template.';
   const template = templates.find((t) => t.name === draft.display);
   if (!template) return `'${draft.display}' is not a display template in the collection`;
-  return templateProblem(template, draft.targets);
+  const problem = templateProblem(template, draft.targets);
+  if (problem || !byPath) return problem;
+  const term = draftTerm(draft, byPath);
+  if (!term) return undefined;
+  if (!term.variant) return `term '${term.choice.path}' has no variant '${draft.variant ?? term.choice.defaultVariant}'`;
+  const [missing] = missingCases(template, term.variant);
+  return missing ? `term '${term.choice.path}' has no case '${missing}' in its variant '${term.variant.key}'` : undefined;
 }
 
 /** Why Text mode is unavailable for the draft, or undefined: it has one target. */
@@ -234,24 +313,27 @@ export function textModeProblem(draft: ReferenceDraft): string | undefined {
 
 /**
  * The `references` list item for the draft, as a save writes it: `display` or
- * `text` first, then `target` for one target or `targets` for several, in the order
- * `orderedTargets` gives.
+ * `text` first, then a term's `variant` when it isn't the default, then `target`
+ * for one target or `targets` for several, in the order `orderedTargets` gives.
  */
 export function buildReferenceItem(draft: ReferenceDraft, templates: readonly DisplayTemplateChoice[]): Record<string, unknown> {
   const paths = orderedTargets(draft, templates).map((target) => target.path);
-  const head = draft.mode === 'text' ? { text: draft.text } : { display: draft.display };
-  return paths.length === 1 ? { ...head, target: paths[0] } : { ...head, targets: paths };
+  if (draft.mode === 'text') return paths.length === 1 ? { text: draft.text, target: paths[0] } : { text: draft.text, targets: paths };
+  const variant = draft.variant !== undefined && draft.targets.length === 1 && draft.targets[0].kind === 'term' ? { variant: draft.variant } : {};
+  return paths.length === 1 ? { display: draft.display, ...variant, target: paths[0] } : { display: draft.display, targets: paths };
 }
 
 /** The draft for an item as a token holds it, or undefined when it isn't one the popup can edit. */
 export function draftFromItem(item: unknown, byPath: ReadonlyMap<string, ReferenceTargetChoice>): ReferenceDraft | undefined {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return undefined;
-  const { display, text, target, targets } = item as Record<string, unknown>;
+  const { display, variant, text, target, targets } = item as Record<string, unknown>;
   const raw = Array.isArray(targets) ? targets : target !== undefined ? [target] : [];
   if (!raw.every((t): t is string => typeof t === 'string')) return undefined;
   const drafted = raw.map((path) => draftTarget(path, byPath));
   if (typeof text === 'string') return { mode: 'text', text, targets: drafted };
-  if (typeof display === 'string') return { mode: 'template', display, text: '', targets: drafted };
+  if (typeof display === 'string') {
+    return { mode: 'template', display, ...(typeof variant === 'string' ? { variant } : {}), text: '', targets: drafted };
+  }
   return undefined;
 }
 
@@ -266,7 +348,7 @@ const sameStrings = (a: readonly string[], b: readonly string[]): boolean =>
 export function leavesItemUnchanged(original: unknown, draft: ReferenceDraft, templates: readonly DisplayTemplateChoice[]): boolean {
   const before = draftFromItem(original, new Map());
   if (!before || before.mode !== draft.mode) return false;
-  if (draft.mode === 'text' ? before.text !== draft.text : before.display !== draft.display) return false;
+  if (draft.mode === 'text' ? before.text !== draft.text : before.display !== draft.display || before.variant !== draft.variant) return false;
   const authored = (draft.mode === 'template' && templates.find((t) => t.name === draft.display)?.order === 'authored');
   const paths = (list: readonly DraftTarget[]) => list.map((target) => target.path);
   return authored || draft.mode === 'text'

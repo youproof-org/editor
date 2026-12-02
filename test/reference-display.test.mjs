@@ -15,7 +15,7 @@ Module._load = function (request, ...rest) {
   return realLoad.call(this, request, ...rest)
 }
 
-const { loadContent, numberContent, readDisplayTemplates, resolveReferenceToken, resolveReferenceTokens } =
+const { loadContent, numberContent, readDisplayTemplates, readRulesets, resolveReferenceToken, resolveReferenceTokens } =
   await import('../out/test/host.js')
 const { referenceTokenView, referenceTokenText, referencePlacements, encodeReferenceToken, findReferenceTokens, ReferenceDisplayStore } =
   await import('../out/test/webview.js')
@@ -35,6 +35,10 @@ const REGISTRY = {
 const TEMPLATES = `definition-the:
   targets: [definition]
   template: 'a [{target.index} {target.label.canonical}]'
+
+chapter-the:
+  targets: [chapter]
+  template: '{the(target.index)} [{target.index}]'
 
 chapters:
   targets: [chapter]
@@ -71,13 +75,18 @@ function fixture({ ghost = false } = {}) {
       `type: ${folder.slice(0, -1)}\nname: ${name}\nlocale: xx\ntitle: ${name}\nbody:\n  - type: narrative\n    content: Szöveg.\n`)
   }
   yamlFile(path.join(root, 'display-templates'), 'display-templates.xx.yaml', TEMPLATES)
+  yamlFile(path.join(root, 'rulesets'), 'definite-articles.xx.yaml', "- { if: regex, params: ['^1'], then: az }\n")
   return root
 }
 
 function resolution(root) {
   const templates = readDisplayTemplates(root, 'xx', REGISTRY, ['xx'])
   assert.deepEqual(templates.errors, [])
-  return { numbering: numberContent(loadContent(root, 'xx')), templates: templates.collection, registry: REGISTRY }
+  const rulesets = readRulesets(root, 'xx', ['xx'])
+  assert.deepEqual(rulesets.errors, [])
+  return {
+    numbering: numberContent(loadContent(root, 'xx')), templates: templates.collection, rulesets: rulesets.rulesets, registry: REGISTRY,
+  }
 }
 
 const payload = (item) => encodeReferenceToken(item).slice(2, -1)
@@ -111,6 +120,17 @@ test('what the site would reject renders as an error with its reason', () => {
   assert.equal(error({ display: 'definition-the', target: 'definitions.nincs' }), "'definitions.nincs' is not in the content graph.")
   assert.equal(error({ display: 'definition-the' }), "an item has exactly one of 'target' and 'targets'")
   assert.equal(resolveReferenceToken('!!', 'xx', r).error, "This reference is damaged and can't be read.")
+})
+
+test('the article comes from the locale\'s ruleset, and a string no rule matches is an error naming it', () => {
+  const r = resolution(fixture())
+  const chapter = (name) => resolveReferenceToken(payload({ display: 'chapter-the', target: `books.konyv.chapters.${name}` }), 'xx', r)
+  assert.equal(marked(chapter('egy')), 'az [1.]')
+  assert.equal(chapter('ketto').error,
+    "no rule of the 'definite-articles' ruleset for 'xx' matches '2.' in template 'chapter-the': add a rule to definite-articles.xx.yaml.")
+  const without = { ...r, rulesets: {} }
+  assert.match(resolveReferenceToken(payload({ display: 'chapter-the', target: 'books.konyv.chapters.egy' }), 'xx', without).error,
+    /the\(\) needs the 'definite-articles' ruleset, and 'xx' has none: add definite-articles\.xx\.yaml/)
 })
 
 test('a number missing content could change renders as an error, not as a number', () => {

@@ -4,12 +4,12 @@
 // its token and writes the list from the text on save, so an unedited file must
 // number its tokens as the file did and write the list back as it was.
 //
-// Opt-in, since the content lives in another repo:
-//   YOUPROOF_CONTENT_DIR=../content/content npm test
-// The label registry is read from SERVICES_DIR, or the services folder beside this repo.
+// The content is read from YOUPROOF_CONTENT_DIR, or the content folder of a content
+// checkout beside this repo; with neither, the tests are skipped, as in CI. The label
+// registry is read from SERVICES_DIR, or the services folder beside this repo.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,14 +24,15 @@ Module._load = function (request, ...rest) {
 
 const {
   loadContent, saveFromModel, serializeBlocks, updateModelBlocks, referencesSection, referencesSectionFor,
-  fileReferenceTexts, inlineTokens, readServicesData, readDisplayTemplates,
-  numberContent, buildReferenceChoices, parseRefTarget, encodeReferenceToken, resolveReferenceToken,
+  fileReferenceTexts, inlineTokens, readServicesData, readDisplayTemplates, readRulesets,
+  numberContent, buildReferenceChoices, parseRefTarget, encodeReferenceToken, resolveReferenceToken, rewrapContentFile,
 } = await import('../out/test/host.js')
 
-const contentDir = process.env.YOUPROOF_CONTENT_DIR
-const servicesDir = process.env.SERVICES_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'services')
+const besideThisRepo = (...parts) => path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', ...parts)
+const contentDir = process.env.YOUPROOF_CONTENT_DIR || (existsSync(besideThisRepo('content', 'content')) ? besideThisRepo('content', 'content') : undefined)
+const servicesDir = process.env.SERVICES_DIR || besideThisRepo('services')
 const locale = process.env.YOUPROOF_LOCALE || 'hu'
-const skip = !contentDir && 'set YOUPROOF_CONTENT_DIR to a content checkout'
+const skip = !contentDir && 'no content checkout: set YOUPROOF_CONTENT_DIR, or check content out beside this repo'
 
 const KIND = { chapter: 'chapter', section: 'section', definition: 'entity', theorem: 'entity', proof: 'entity', remark: 'entity' }
 const BLOCK_FIELDS = ['body', 'abstract', 'prerequisiteWarning', 'prologue', 'epilogue']
@@ -81,6 +82,40 @@ test('saving every real content file unedited keeps it byte for byte, its refere
   assert.ok(withList > 0, 'the checkout has references lists')
 })
 
+// A save that changes a file's data writes the whole file in the editor's style. A file
+// written in another style, such as by a content migration that didn't refold its text,
+// would show that restyling as a diff the author never made.
+test('every real content file is already written as an editor save writes it', { skip }, (t) => {
+  const files = []
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith('.yaml')) files.push(full)
+    }
+  }
+  walk(path.resolve(contentDir))
+  let checked = 0
+  const restyled = []
+  for (const file of files) {
+    const before = readFileSync(file, 'utf8')
+    const rel = path.relative(contentDir, file)
+    let after
+    try {
+      after = rewrapContentFile(before)
+    } catch (error) {
+      restyled.push(`${rel}: ${error.message}`)
+      continue
+    }
+    if (after === null) continue
+    checked++
+    if (after !== before) restyled.push(`${rel}: an editor save would restyle it`)
+  }
+  t.diagnostic(`${checked} files checked`)
+  assert.ok(checked > 0, 'the checkout has files the editor saves')
+  assert.deepEqual(restyled, [], 'rewrite these files with the editor writer, for example with rewrapContentFile')
+})
+
 test('every real content file loads without reference problems, and its list is written in the style the file has', { skip }, (t) => {
   const root = path.resolve(contentDir)
   const content = loadContent(root, locale, locale, templatesOf(root))
@@ -103,7 +138,9 @@ function choicesOf(root) {
   const services = readServicesData(servicesDir)
   const templates = templatesOf(root)
   const content = loadContent(root, locale, locale, templates)
-  const resolution = { numbering: numberContent(content), templates, registry: services.labelRegistry }
+  const rulesets = readRulesets(root, locale, services.localeConfig.locales)
+  assert.deepEqual(rulesets.errors, [])
+  const resolution = { numbering: numberContent(content), templates, rulesets: rulesets.rulesets, registry: services.labelRegistry }
   return { content, resolution, choices: buildReferenceChoices(content, resolution) }
 }
 
@@ -125,7 +162,7 @@ test('the reference popup offers every target the real references use, under the
       }
     }
   }
-  const kindOf = (obj) => obj.type ?? obj.blockType ?? (Array.isArray(obj.synonyms) ? 'term' : undefined)
+  const kindOf = (obj) => obj.type ?? obj.blockType ?? (obj.variants ? 'term' : undefined)
   const misnamed = choices.targets.filter((target) => {
     const obj = content.idToObject.get(target.id)
     return !obj || obj.name !== parseRefTarget(target.path, 'target').name || kindOf(obj) !== target.kind
@@ -135,20 +172,27 @@ test('the reference popup offers every target the real references use, under the
   assert.deepEqual(misnamed, [])
 })
 
-test('every template the popup offers for a single real target renders it', { skip }, (t) => {
+const RULESET_EMPTY_STRING = /no rule of the 'definite-articles' ruleset for '[^']+' matches ''/
+
+test('every template the popup offers for a single real target renders it, apart from the article of an unnumbered parent, which the popup shows disabled', { skip }, (t) => {
   const { resolution, choices } = choicesOf(path.resolve(contentDir))
   const failures = []
+  const disabled = []
   let rendered = 0
   for (const target of choices.targets) {
     if (target.problem) continue
     for (const template of choices.templates) {
       if (!template.targets.includes(target.kind) || template.count.min > 1) continue
+      const variant = target.variants?.find((v) => v.key === target.defaultVariant)
+      if (variant && template.labelCases.some((key) => !variant.cases.includes(key))) continue
       const payload = encodeReferenceToken({ display: template.name, target: target.path }).slice(2, -1)
       const display = resolveReferenceToken(payload, locale, resolution)
       rendered++
-      if (display.error) failures.push(`${template.name} on ${target.path}: ${display.error}`)
+      if (!display.error) continue
+      const unnumberedParent = target.kind === 'claim' && template.name.startsWith('the-parent-index-') && RULESET_EMPTY_STRING.test(display.error)
+      ;(unnumberedParent ? disabled : failures).push(`${template.name} on ${target.path}: ${display.error}`)
     }
   }
-  t.diagnostic(`${rendered} previews rendered`)
+  t.diagnostic(`${rendered} previews rendered, ${disabled.length} disabled for a claim whose parent has no number`)
   assert.deepEqual(failures.slice(0, 20), [])
 })

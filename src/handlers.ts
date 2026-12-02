@@ -5,13 +5,18 @@ import * as vscode from 'vscode';
 import * as yaml from 'js-yaml';
 import type { MessageServer } from './protocol/messageServer';
 import type { PanelManager } from './views/panelManager';
-import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark, FileReferences } from './content/model';
+import type { TermFormRequests } from './views/termFormRequests';
+import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark, FileReferences, Term } from './content/model';
 import {
-  fqnJoin, isExternalTarget, KEBAB_CASE, KB_ENTITY_TYPES as LABELLED_ENTITY_TYPES, LABEL_TYPES,
+  fqnJoin, isExternalTarget, KEBAB_CASE, KB_ENTITY_TYPES as LABELLED_ENTITY_TYPES, LABEL_TYPES, labelCases,
   type LabelRegistry, type LabelTypeName, type FqnStep, type RefTargetKind,
 } from '@youproof.org/content-model';
-import { fileReferenceTexts, readReferences, type DisplayTemplateCollection } from '@youproof.org/display-templates';
-import { contentFileText } from './content/writer';
+import {
+  fileReferenceTexts, readReferences, type DisplayTemplateCollection, type LocaleRulesets,
+} from '@youproof.org/display-templates';
+import { contentFileText, termsYaml } from './content/writer';
+import { readTerms } from './content/terms';
+import { referencedTermsMessage, termCanonical, type ReferencedTerm } from './protocol/termWords';
 import {
   describeSavedReferenceProblems, numberReferences, referenceFileKind, referencesSectionFor,
 } from './content/references';
@@ -19,6 +24,7 @@ import type { ReferenceResolution } from './content/numbering';
 import { resolveReferenceTokens } from './content/referenceDisplays';
 import { resolveSelfReference } from './content/selfReference';
 import { buildReferenceChoices } from './content/referenceChoices';
+import { countTermReferences } from './content/termReferences';
 import { getLocales } from './content/locales';
 import { resolveServicesRoot, ServicesDataError, type ServicesData } from './content/servicesData';
 import type {
@@ -43,6 +49,11 @@ import type {
   ResolveReferenceTokensResponse,
   GetReferenceChoicesRequest,
   GetReferenceChoicesResponse,
+  GetTermPopupDataRequest,
+  GetTermPopupDataResponse,
+  PanelReadyRequest,
+  PanelReadyResponse,
+  RequestTermFormRequest,
   ReferenceChoices,
   GetContentTreeResponse,
   GetContentObjectResponse,
@@ -68,8 +79,12 @@ export interface HandlerContext {
   setActiveLocale:   (locale: string) => void;
   /** The loaded locale's display templates, which a save checks the file's references against. */
   getDisplayTemplates: () => DisplayTemplateCollection;
+  /** The loaded locale's rulesets, which a figure's self-reference display applies. */
+  getRulesets: () => LocaleRulesets;
   /** What rendering a reference needs, or why references can't be rendered now. */
   getReferenceResolution: () => ReferenceResolution | string;
+  /** The "add this form" requests the host holds for panels that aren't ready yet. */
+  termForms: TermFormRequests;
 }
 
 // ─── Handler registration ─────────────────────────────────────────────────────
@@ -77,7 +92,7 @@ export interface HandlerContext {
 export function registerHandlers(ctx: HandlerContext): void {
   const { server, panelManager, getContent, getServices, reloadServices, getSelectedId, setSelectedId,
           resetContentCache, contentChanged, getActiveLocale, setActiveLocale, getDisplayTemplates,
-          getReferenceResolution } = ctx;
+          getRulesets, getReferenceResolution, termForms } = ctx;
   let pendingTargetSelection: { selectorId: string; allowedTypes: string[] } | null = null;
   let cachedChoices: { resolution: ReferenceResolution; choices: ReferenceChoices } | null = null;
 
@@ -132,10 +147,8 @@ export function registerHandlers(ctx: HandlerContext): void {
       : {};
 
     let contentObject;
-    if (type === 'definition' || type === 'theorem' || type === 'remark') {
+    if (type === 'definition' || type === 'theorem' || type === 'proof' || type === 'remark') {
       contentObject = { ...base, ...labelFields, type, namespacePath: ns, terms, body: serializeBlocks(obj['body'] as unknown[]), selectedId };
-    } else if (type === 'proof') {
-      contentObject = { ...base, ...labelFields, type, namespacePath: ns, body: serializeBlocks(obj['body'] as unknown[]), selectedId };
     } else if (type === 'chapter') {
       contentObject = { ...base, type,
         abstract:            serializeBlocks(obj['abstract']            as unknown[]),
@@ -152,14 +165,14 @@ export function registerHandlers(ctx: HandlerContext): void {
     return { contentObject: contentObject as unknown as GetContentObjectResponse['contentObject'], targetObjects };
   });
 
-  server.onRequest('selectContentObject', async (params) => {
-    const p = params as SelectContentObjectRequest;
+  /** Open or reveal the panel of the file-backed entity that holds `id`, and select `id`. */
+  const openPanelFor = async (id: string, openedFrom?: string, permanent?: boolean): Promise<void> => {
     const content = getContent();
 
-    let entityId = p.id;
-    if (!content.idToFilePath.has(p.id)) {
-      const parentId = findFileBacked(p.id, content);
-      if (!parentId) throw new Error(`Cannot find file-backed parent for: ${p.id}`);
+    let entityId = id;
+    if (!content.idToFilePath.has(id)) {
+      const parentId = findFileBacked(id, content);
+      if (!parentId) throw new Error(`Cannot find file-backed parent for: ${id}`);
       entityId = parentId;
     }
 
@@ -168,15 +181,33 @@ export function registerHandlers(ctx: HandlerContext): void {
     const name  = typeof obj?.['name']  === 'string' ? obj['name']  as string : entityId;
     const title = typeof obj?.['title'] === 'string' ? obj['title'] as string : undefined;
     const type  = typeof obj?.['type']  === 'string' ? obj['type']  as string : '';
-    if (p.openedFrom && p.openedFrom !== entityId) await panelManager.promote(p.openedFrom);
+    if (openedFrom && openedFrom !== entityId) await panelManager.promote(openedFrom);
     panelManager.open(entityId, title ?? name, filePath, type);
-    if (p.permanent) panelManager.promote(entityId);
+    if (permanent) panelManager.promote(entityId);
 
-    if (p.id !== getSelectedId()) {
-      setSelectedId(p.id);
-      server.notify('contentObjectSelected', { id: p.id });
+    if (id !== getSelectedId()) {
+      setSelectedId(id);
+      server.notify('contentObjectSelected', { id });
     }
+  };
+
+  server.onRequest('selectContentObject', async (params) => {
+    const p = params as SelectContentObjectRequest;
+    await openPanelFor(p.id, p.openedFrom, p.permanent);
     return {};
+  });
+
+  server.onRequest('requestTermForm', async (params) => {
+    const { openedFrom, ...request } = params as RequestTermFormRequest;
+    if (!getContent().idToFilePath.has(request.ownerId)) throw new Error(`No file for: ${request.ownerId}`);
+    await openPanelFor(request.ownerId, openedFrom);
+    termForms.request(request);
+    return {};
+  });
+
+  server.onRequest('panelReady', async (params): Promise<PanelReadyResponse> => {
+    const p = params as PanelReadyRequest;
+    return { termForm: termForms.panelReady(p.id) };
   });
 
   server.onRequest('saveContentObject', async (params) => {
@@ -184,6 +215,7 @@ export function registerHandlers(ctx: HandlerContext): void {
     const content  = getContent();
     const filePath = content.idToFilePath.get(p.id);
     if (!filePath) throw new Error(`No file for: ${p.id}`);
+    if ('terms' in p && Array.isArray(p.terms)) assertReferencedTermsKept(content, p.id, p.terms as ContentTerm[]);
 
     const oldSelectedId = getSelectedId();
     let oldSelectedParentId: string | null = null;
@@ -391,7 +423,7 @@ export function registerHandlers(ctx: HandlerContext): void {
     const p = params as ResolveSelfReferenceRequest;
     const content = getContent();
     if (!content.idToObject.has(p.id)) throw new Error(`Object not found: ${p.id}`);
-    return { display: resolveSelfReference(content, p.blockId, p.display) };
+    return { display: resolveSelfReference(content, p.blockId, p.display, { locale: getActiveLocale(), rulesets: getRulesets() }) };
   });
 
   server.onRequest('getReferenceChoices', async (params): Promise<GetReferenceChoicesResponse> => {
@@ -399,6 +431,19 @@ export function registerHandlers(ctx: HandlerContext): void {
     if (!getContent().idToObject.has(p.id)) throw new Error(`Object not found: ${p.id}`);
     const choices = referenceChoices();
     return typeof choices === 'string' ? { templates: [], targets: [], error: choices } : choices;
+  });
+
+  server.onRequest('getTermPopupData', async (params): Promise<GetTermPopupDataResponse> => {
+    const p = params as GetTermPopupDataRequest;
+    const content = getContent();
+    const obj = content.idToObject.get(p.id) as Record<string, unknown> | undefined;
+    if (!obj) throw new Error(`Object not found: ${p.id}`);
+    const locale = String(obj['locale'] ?? getActiveLocale());
+    const contentRoot = resolveContentRoot(ctx.context);
+    return {
+      cases: declaredCases(getServices().labelRegistry, locale),
+      references: countTermReferences(content, p.id, (file) => path.relative(contentRoot, file)),
+    };
   });
 
   server.onRequest('openExternalUrl', async (params) => {
@@ -600,14 +645,10 @@ function findOwner(
   return undefined;
 }
 
-// Types whose `terms` map the model actually represents (see model.ts: `Proof`
-// has no `terms`). Only for these may an empty model mean "the author deleted the
-// terms" — for anything else the field simply isn't modelled, so it must be left
-// exactly as authored rather than deleted. Mirrors how `label` below is only
-// rewritten for the types that model it. Defining terms directly on a proof
-// is a planned content feature; without this guard the first save would silently
-// destroy such a block.
-const TERM_BEARING_TYPES = ['definition', 'theorem', 'remark'];
+// Types whose `terms` map the model represents. Only for these may an empty model
+// mean "the author deleted the terms"; for anything else the field isn't modelled,
+// so it must be left exactly as authored rather than deleted.
+const TERM_BEARING_TYPES = ['definition', 'theorem', 'proof', 'remark'];
 
 const CLAIM_BEARING_TYPES: readonly string[] = ['definition', 'theorem', 'remark'];
 
@@ -624,6 +665,15 @@ function showingServicesErrors<T>(fn: () => T): T {
   } catch (err) {
     if (err instanceof ServicesDataError) vscode.window.showErrorMessage(err.message);
     throw err;
+  }
+}
+
+function declaredCases(registry: LabelRegistry | null, locale: string): string[] {
+  if (!registry) return [];
+  try {
+    return [...labelCases(registry, locale)];
+  } catch {
+    return [];
   }
 }
 
@@ -683,6 +733,7 @@ export function saveFromModel(id: string, content: LoadedContent, templates?: Di
   // slug the site build would reject must stop the save while the file on disk is
   // still intact, not halfway through being rewritten.
   assertSlugsAreSound(obj, type);
+  assertTermsAreSound(obj, type);
   if (KB_ENTITY_TYPES.includes(type) && 'labels' in yamlDoc) {
     throw new Error(
       `${path.basename(filePath)} still has a 'labels' block, which the site no longer accepts. ` +
@@ -722,24 +773,9 @@ export function saveFromModel(id: string, content: LoadedContent, templates?: Di
     }
   }
 
-  const modelTermsArr = Array.isArray(obj['terms']) ? obj['terms'] as WireBlock[] : [];
+  const modelTermsArr = Array.isArray(obj['terms']) ? obj['terms'] as Term[] : [];
   if (modelTermsArr.length > 0) {
-    const termsYaml: Record<string, unknown> = {};
-    for (const t of modelTermsArr) {
-      const name  = t['name'] as string;
-      const entry: Record<string, unknown> = {};
-      // `slug` first, since the map key is the term's name and the slug belongs
-      // beside its identifier — the same placement the addressable types use.
-      // Omitted when empty: the site falls back to the map key, so an absent slug
-      // is legal content rather than an error, and writing `slug: ''` would not be.
-      if (t['slug']) entry['slug'] = t['slug'];
-      if (t['display'])   entry['display']   = t['display'];
-      if (t['canonical']) entry['canonical'] = t['canonical'];
-      if (Array.isArray(t['synonyms']) && (t['synonyms'] as unknown[]).length)
-        entry['synonyms'] = t['synonyms'];
-      termsYaml[name] = entry;
-    }
-    yamlDoc['terms'] = termsYaml;
+    yamlDoc['terms'] = termsYaml(modelTermsArr);
   } else if (TERM_BEARING_TYPES.includes(type)) {
     delete yamlDoc['terms'];
   }
@@ -856,6 +892,45 @@ function assertSlugsAreSound(obj: WireBlock, type: string): void {
     if (prior !== undefined && prior !== name) collide('term', prior, name, anchor);
     termAnchors.set(anchor, name);
   }
+}
+
+/**
+ * Refuse a save that would write a term the loader then rejects, which would make
+ * the whole file unloadable. The case keys aren't checked here: the editor writes
+ * back only the cases the file had when it loaded, and those were checked then.
+ */
+function assertTermsAreSound(obj: WireBlock, type: string): void {
+  if (!TERM_BEARING_TYPES.includes(type) || !Array.isArray(obj['terms']) || obj['terms'].length === 0) return;
+  const terms = obj['terms'] as Term[];
+  const unnamed = terms.find((term) => !termCanonical(term));
+  if (unnamed) throw new Error(`The term "${unnamed.name}" has no canonical form. Fill it in before saving.`);
+  const { errors } = readTerms(termsYaml(terms), String(obj['locale'] ?? ''));
+  if (errors.length > 0) {
+    throw new Error(`The terms can't be saved as they are, since the site build would reject them: ${errors.join('; ')}`);
+  }
+}
+
+/**
+ * Refuse a save that leaves out a term other files reference, which would leave
+ * those references with nothing to point at. The panel blocks every way of
+ * deleting such a term's token; this is the backstop, run before the model or the
+ * file is touched. A term counts as kept while one of the saved terms has its id
+ * or its key, since a reference finds the term by its key.
+ */
+function assertReferencedTermsKept(content: LoadedContent, id: string, incoming: readonly ContentTerm[]): void {
+  const obj = content.idToObject.get(id) as { terms?: Term[] } | undefined;
+  const modelTerms = Array.isArray(obj?.terms) ? obj.terms : [];
+  const kept = (term: Term) => incoming.some((t) => t.id === term.id || t.name === term.name);
+  const removed = modelTerms.filter((term) => !kept(term));
+  if (removed.length === 0) return;
+  const counts = countTermReferences(content, id);
+  const referenced: ReferencedTerm[] = removed.flatMap((term) => {
+    const count = counts[term.id];
+    return count && count.otherFiles > 0
+      ? [{ word: termCanonical(term) || term.name, references: count.otherFiles, files: count.fromOtherFiles.length }]
+      : [];
+  });
+  if (referenced.length > 0) throw new Error(referencedTermsMessage(referenced));
 }
 
 function blockToYaml(
@@ -979,10 +1054,10 @@ export function updateModelTerms(obj: WireBlock, incoming: ContentTerm[], idToOb
     const existing = modelTerms.find(m => m['id'] === t.id);
     if (existing) {
       existing['name'] = t.name; existing['slug'] = t.slug; existing['display'] = t.display;
-      existing['canonical'] = t.canonical; existing['synonyms'] = t.synonyms;
+      existing['default'] = t.default; existing['variants'] = t.variants;
       return existing;
     }
-    const newTerm: WireBlock = { id: t.id, name: t.name, slug: t.slug, display: t.display, canonical: t.canonical, synonyms: t.synonyms, parent: obj };
+    const newTerm: WireBlock = { id: t.id, name: t.name, slug: t.slug, display: t.display, default: t.default, variants: t.variants, parent: obj };
     idToObject.set(t.id, newTerm);
     return newTerm;
   });
@@ -1094,8 +1169,7 @@ export function serializeBlocks(blocks: unknown[]): Record<string, unknown>[] {
 export function serializeTerms(raw: unknown[]): Array<Record<string, unknown>> {
   return (raw as Array<Record<string, unknown>>).map(t => ({
     id: t['id'], name: t['name'], slug: t['slug'] ?? '',
-    display: t['display'], canonical: t['canonical'],
-    synonyms: Array.isArray(t['synonyms']) ? t['synonyms'] : [],
+    display: t['display'], default: t['default'], variants: t['variants'],
   }));
 }
 
@@ -1134,7 +1208,7 @@ function buildTargetObjects(blocks: unknown[], content: LoadedContent): Record<s
 // ─── Content tree builder ─────────────────────────────────────────────────────
 
 export function buildContentTree(content: LoadedContent): Pick<GetContentTreeResponse, 'books' | 'kb'> {
-  function termItems(terms: Array<{ id: string; name: string; canonical: string }>): ContentTreeItem[] {
+  function termItems(terms: Array<{ id: string; name: string }>): ContentTreeItem[] {
     return terms.map(t => ({ id: t.id, type: 'term' as const, label: `${t.name}`, isFileBacked: false, children: [] }));
   }
 
@@ -1146,7 +1220,7 @@ export function buildContentTree(content: LoadedContent): Pick<GetContentTreeRes
 
   function entityChildren(entity: Definition | Theorem | Proof | Remark): ContentTreeItem[] {
     const anyEntity = entity as unknown as Record<string, unknown>;
-    const terms  = Array.isArray(anyEntity['terms']) ? anyEntity['terms'] as Array<{ id: string; name: string; canonical: string }> : [];
+    const terms  = Array.isArray(anyEntity['terms']) ? anyEntity['terms'] as Array<{ id: string; name: string }> : [];
     const body   = entity.body as unknown as Array<Record<string, unknown>>;
     return [...termItems(terms), ...claimItems(body)];
   }

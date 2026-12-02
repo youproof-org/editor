@@ -1,5 +1,17 @@
 # A few of the content repo's templates, enough for the UI tests.
 
+term-label:
+  targets: [term]
+  template: '{target.label.canonical}'
+
+term-label-acc:
+  targets: [term]
+  template: '[{base(''acc'', target.label)}]{suffix(''acc'', target.label)}'
+
+the-parent-index-point:
+  targets: [claim]
+  template: '{the(target.parent.index)} [{target.parent.index} {target.index} pont]'
+
 the-index-label-ine:
   targets: [definition, theorem]
   template: '{the(target.index)} [{target.index} {capital(base(''ine'', target.label))}]{suffix(''ine'', target.label)}'

@@ -1,4 +1,5 @@
 import { RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { anchorInPane, intersectRects, placeReferencePopup, type PopupPlacement, type Rect } from '../referencePopupPlacement';
 import { referencePopupField } from '../referencePopupState';
@@ -6,14 +7,25 @@ import { referencePopupField } from '../referencePopupState';
 const asRect = (r: DOMRect | { top: number; bottom: number; left: number; right: number }): Rect =>
   ({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
 
+/** What a popup is anchored to: the token it highlights, else the caret its field's session starts at. */
+export interface PopupAnchor {
+  selector: string;
+  session: (state: EditorState) => { from: number } | null;
+}
+
+const REFERENCE_ANCHOR: PopupAnchor = {
+  selector: '.cm-yp-ref-active, .cm-yp-ref-ghost',
+  session: (state) => state.field(referencePopupField, false) ?? null,
+};
+
 /** The rectangles the popup must not cover: the highlighted token or the ghost, else the caret. */
-function anchorRects(view: EditorView): Rect[] {
-  const marked = view.contentDOM.querySelector('.cm-yp-ref-active, .cm-yp-ref-ghost');
+function anchorRects(view: EditorView, anchor: PopupAnchor): Rect[] {
+  const marked = view.contentDOM.querySelector(anchor.selector);
   if (marked) {
     const rects = [...marked.getClientRects()].filter((r) => r.width > 0 || r.height > 0).map(asRect);
     if (rects.length > 0) return rects;
   }
-  const session = view.state.field(referencePopupField, false);
+  const session = anchor.session(view.state);
   const caret = session ? view.coordsAtPos(session.from) : null;
   return caret ? [asRect(caret)] : [];
 }
@@ -30,7 +42,7 @@ function paneRect(view: EditorView): Rect {
  * anchor leaves the pane, or the field's popup has ended, `onLost` is called.
  */
 export function useReferencePopupPlacement(
-  popupRef: RefObject<HTMLDivElement>, view: EditorView, width: number, onLost: () => void,
+  popupRef: RefObject<HTMLDivElement>, view: EditorView, width: number, onLost: () => void, anchor: PopupAnchor = REFERENCE_ANCHOR,
 ): PopupPlacement | null {
   const [placement, setPlacement] = useState<PopupPlacement | null>(null);
   const onLostRef = useRef(onLost);
@@ -39,17 +51,17 @@ export function useReferencePopupPlacement(
   const place = () => {
     const popup = popupRef.current;
     if (!popup) return;
-    if (!view.dom.isConnected || !view.state.field(referencePopupField, false)) {
+    if (!view.dom.isConnected || !anchor.session(view.state)) {
       onLostRef.current();
       return;
     }
-    const anchor = anchorRects(view);
+    const rects = anchorRects(view, anchor);
     const pane = paneRect(view);
-    if (!anchorInPane(anchor, pane)) {
+    if (!anchorInPane(rects, pane)) {
       onLostRef.current();
       return;
     }
-    const next = placeReferencePopup(anchor, { width, height: popup.scrollHeight }, pane);
+    const next = placeReferencePopup(rects, { width, height: popup.scrollHeight }, pane);
     setPlacement((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
   };
   const placeRef = useRef(place);

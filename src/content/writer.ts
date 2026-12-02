@@ -1,7 +1,8 @@
 import * as yaml from 'js-yaml';
 import { isDeepStrictEqual } from 'util';
 import { normalizeStrings } from './normalize';
-import { referencesSection } from './references';
+import { flowValue, referencesSection } from './references';
+import type { InflectedForm, TermVariant } from '@youproof.org/content-model';
 
 /**
  * How a save writes a content file: the keys in their type's order, the strings
@@ -15,11 +16,91 @@ export function contentFileText(yamlDoc: Record<string, unknown>, type: string, 
   if (referencesSource) doc['references'] = REFERENCES_PLACEHOLDER;
   else delete doc['references'];
   const literals: string[] = [];
-  const dumped = withLiteralBlocks(yaml.dump(
-    withLiteralPlaceholders(normalizeStrings(reorderYamlKeys(doc, type)), literals) as Record<string, unknown>,
+  const flows: string[] = [];
+  const normalized = withCaseFlowPlaceholders(normalizeStrings(reorderYamlKeys(doc, type)), flows);
+  const dumped = withCaseFlows(withLiteralBlocks(yaml.dump(
+    withLiteralPlaceholders(normalized, literals) as Record<string, unknown>,
     { lineWidth: 120, noCompatMode: true },
-  ), literals);
+  ), literals), flows);
   return referencesSource ? withReferencesSection(dumped, referencesSource) : dumped;
+}
+
+// A term variant's cases are written one form per line in flow style, as the content
+// repo writes them, so each form is dumped as a placeholder and put back after the dump.
+const FLOW_PLACEHOLDER = 'yp-editor-flow-';
+
+function withCaseFlowPlaceholders(doc: unknown, flows: string[]): unknown {
+  const terms = (doc as Record<string, unknown>)['terms'];
+  if (terms === null || typeof terms !== 'object') return doc;
+  const mapValues = (map: unknown, fn: (value: unknown) => unknown): unknown =>
+    map !== null && typeof map === 'object' && !Array.isArray(map)
+      ? Object.fromEntries(Object.entries(map as Record<string, unknown>).map(([key, value]) => [key, fn(value)]))
+      : map;
+  const withFlowCases = (variant: unknown): unknown => {
+    if (variant === null || typeof variant !== 'object' || !('cases' in variant)) return variant;
+    return {
+      ...(variant as Record<string, unknown>),
+      cases: mapValues((variant as Record<string, unknown>)['cases'], (form) => {
+        if (form === null || typeof form !== 'object' || Array.isArray(form)) return form;
+        flows.push(flowValue(form));
+        return FLOW_PLACEHOLDER + (flows.length - 1);
+      }),
+    };
+  };
+  const withTermFlows = (term: unknown): unknown =>
+    term !== null && typeof term === 'object' && 'variants' in term
+      ? { ...(term as Record<string, unknown>), variants: mapValues((term as Record<string, unknown>)['variants'], withFlowCases) }
+      : term;
+  return { ...(doc as Record<string, unknown>), terms: mapValues(terms, withTermFlows) };
+}
+
+function withCaseFlows(dumped: string, flows: string[]): string {
+  if (flows.length === 0) return dumped;
+  let placed = 0;
+  const text = dumped.replace(new RegExp(`^( *[^\\s:][^:]*): ${FLOW_PLACEHOLDER}(\\d+)$`, 'gm'), (_, lead: string, index: string) => {
+    placed++;
+    return `${lead}: ${flows[Number(index)]}`;
+  });
+  if (placed !== flows.length) {
+    throw new Error("A term's cases could not be put in their place in the file, so nothing was saved.");
+  }
+  return text;
+}
+
+export interface WrittenTerm {
+  name: string;
+  slug: string;
+  display: string;
+  default: string;
+  variants: Record<string, TermVariant>;
+}
+
+/**
+ * A file's `terms` map, each term as `slug`, `display`, `default` and `variants`,
+ * and each variant as `canonical`, `synonym` and `cases`, in that order. An empty
+ * slug or display is left out: the site falls back to the map key for a slug, and
+ * `slug: ''` would be rejected. A variant's `synonym` and `cases` are written only
+ * when it has them.
+ */
+export function termsYaml(terms: readonly WrittenTerm[]): Record<string, unknown> {
+  return Object.fromEntries(terms.map((term) => [term.name, {
+    ...(term.slug ? { slug: term.slug } : {}),
+    ...(term.display ? { display: term.display } : {}),
+    default: term.default,
+    variants: Object.fromEntries(Object.entries(term.variants).map(([key, variant]) => [key, variantYaml(variant)])),
+  }]));
+}
+
+function variantYaml(variant: TermVariant): Record<string, unknown> {
+  return {
+    canonical: variant.canonical,
+    ...(typeof variant.synonym === 'boolean' ? { synonym: variant.synonym } : {}),
+    ...(variant.cases ? { cases: Object.fromEntries(Object.entries(variant.cases).map(([key, form]) => [key, formYaml(form)])) } : {}),
+  };
+}
+
+function formYaml(form: InflectedForm): Record<string, unknown> {
+  return { base: form.base, ...(form.suffix !== undefined ? { suffix: form.suffix } : {}) };
 }
 
 /** The types whose files the editor saves. */

@@ -71,14 +71,24 @@ test('the webview gets each variant as a key and its canonical word', () => {
 
 test('a registry the site build would reject is reported with what is wrong', () => {
   const registry = { xx: localeLabels(), yy: localeLabels() }
-  delete registry.yy.theorem.variants.minor.cases.c1
+  registry.yy.theorem.variants.minor.cases.c2 = { base: 'mellék', suffix: '-c' }
+  registry.yy.proof.variants.only.cases.c1.base = ''
   registry.zz = localeLabels()
   const root = servicesDir({ registry })
   const data = readServicesData(root)
   assert.equal(data.labelRegistry, null)
   assert.ok(data.labelRegistryError.includes(path.join(root, LABELS_FILE)), data.labelRegistryError)
-  assert.match(data.labelRegistryError, /yy\.theorem\.minor: missing case 'c1'/)
+  assert.match(data.labelRegistryError, /yy\.theorem\.minor: case 'c2' is not declared for 'yy'/)
+  assert.match(data.labelRegistryError, /yy\.proof\.only: case 'c1' has no base/)
   assert.match(data.labelRegistryError, /'zz' is not a configured locale/)
+})
+
+test('a label variant may leave out a declared case, as the site build allows', () => {
+  const registry = { xx: localeLabels(), yy: localeLabels() }
+  delete registry.yy.theorem.variants.minor.cases.c1
+  const data = readServicesData(servicesDir({ registry }))
+  assert.equal(data.labelRegistryError, undefined)
+  assert.deepEqual(data.labelRegistry.yy.theorem.variants.minor.cases, {})
 })
 
 test('entity data carries the variants for its own locale and type', () => {

@@ -57,7 +57,7 @@ export default function ReferencePopupProvider({ nodeId, children }: Props) {
     <ReferencePopupContext.Provider value={host}>
       {children}
       {open && createPortal(
-        <ReferencePopup key={open.key} request={open.request} choices={choices} choicesError={choicesError} onClose={() => closeOpen(open.key)} />,
+        <ReferencePopup key={open.key} request={open.request} panelId={nodeId} choices={choices} choicesError={choicesError} onClose={() => closeOpen(open.key)} />,
         document.body,
       )}
     </ReferencePopupContext.Provider>

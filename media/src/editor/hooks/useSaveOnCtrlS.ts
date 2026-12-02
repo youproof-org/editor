@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import { useClient } from '../../shared/clientContext';
-import { getAllBlocksText, sortByOccurrence } from '../bracketScan';
+import { releaseTerms } from '../termDraft';
 import type {
   ContentObjectData,
   SaveContentObjectRequest,
@@ -18,8 +18,15 @@ interface Params {
 export function useSaveOnCtrlS({ nodeId, draft, isDirtyRef, setIsDirty, setError }: Params) {
   const client = useClient();
 
-  const save = useCallback((d: ContentObjectData) => {
-    const termsToSave = 'terms' in d ? sortByOccurrence(d.terms, getAllBlocksText(d)) : undefined;
+  const save = useCallback((held: ContentObjectData) => {
+    let d: ContentObjectData;
+    try {
+      d = releaseTerms(held);
+    } catch (err) {
+      setError((err as Error).message);
+      return;
+    }
+    const termsToSave = 'terms' in d ? d.terms : undefined;
 
     let params: SaveContentObjectRequest;
     if (d.type === 'chapter') {

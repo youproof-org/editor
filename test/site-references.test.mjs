@@ -22,7 +22,7 @@ Module._load = function (request, ...rest) {
 }
 
 const {
-  loadContent, readServicesData, readDisplayTemplates, numberContent, editorOutline, resolveFileReferences, heldReferenceItems,
+  loadContent, readServicesData, readDisplayTemplates, readRulesets, numberContent, editorOutline, resolveFileReferences, heldReferenceItems,
   heldReferenceTexts, resolveReferenceToken, findReferenceTokens, referencePlacements, resolveSelfReference, linkSegments,
 } = await import('../out/test/host.js')
 const { referenceTokenView, referenceTokenText } = await import('../out/test/webview.js')
@@ -50,7 +50,9 @@ function load() {
   const templates = readDisplayTemplates(path.resolve(contentDir), locale, services.labelRegistry, services.localeConfig.locales)
   assert.deepEqual(templates.errors, [])
   const numbering = numberContent(content)
-  const resolution = { numbering, templates: templates.collection, registry: services.labelRegistry }
+  const rulesets = readRulesets(path.resolve(contentDir), locale, services.localeConfig.locales)
+  assert.deepEqual(rulesets.errors, [])
+  const resolution = { numbering, templates: templates.collection, rulesets: rulesets.rulesets, registry: services.labelRegistry }
 
   const owners = []
   for (const book of content.books) {
@@ -136,14 +138,14 @@ function modelFigures(blocks, out = []) {
 }
 
 test('every figure\'s [*] shows the self-reference the site fills in for it', { skip }, (t) => {
-  const { site: { selfReferences: site = {} }, content, owners } = load()
+  const { site: { selfReferences: site = {} }, content, owners, resolution } = load()
   const fields = (owner) => (owner.type === 'chapter' ? ['abstract', 'prerequisiteWarning', 'prologue', 'epilogue'] : ['body'])
   const asSite = (display) => display.segments.map((s) => (s.kind === 'link' ? `[${s.text}]` : s.text)).join('')
   let figures = 0
   const mismatches = []
   for (const [key, owner] of owners) {
     const shown = fields(owner).flatMap((field) => modelFigures(owner[field]))
-      .map((block) => resolveSelfReference(content, block.id, block.selfReference?.display ?? ''))
+      .map((block) => resolveSelfReference(content, block.id, block.selfReference?.display ?? '', { locale, rulesets: resolution.rulesets }))
       .map((display) => (display.error === undefined ? asSite(display) : null))
     const expected = (site[key] ?? []).map((display) => (display === null ? null : asSite({ segments: linkSegments(display, '') })))
     figures += shown.length

@@ -17,6 +17,7 @@ import { normalizeStrings } from './normalize';
 import { collectBlockText } from '../protocol/blockText';
 import { maskFormulas } from '../protocol/formula';
 import { holdReferences, referencesSection } from './references';
+import { readTerms } from './terms';
 
 // Structural YAML files (a directory's own content object) — excluded when
 // scanning a directory for child section files, which are matched by `name`.
@@ -51,8 +52,11 @@ function sectionKey(b: string, p: string, c: string, s: string) { return `/books
 // forward-compatible before other locales exist.
 // `templates` is the locale's display template collection, which the references are
 // checked against. Without it they aren't checked, and no file has reference problems.
+// `termCases` are the case keys the locale declares in the label registry, which the
+// terms' cases are checked against. Without them the case keys aren't checked.
 export function loadContent(
   contentRoot: string, locale: string, siteDefaultLocale: string = locale, templates?: DisplayTemplateCollection,
+  termCases?: readonly string[],
 ): LoadedContent {
   // A content file's locale: its `locale` field, else the first locale in locales.json,
   // which is the website's default when its DEFAULT_LOCALE build setting is unset. Not
@@ -165,18 +169,19 @@ export function loadContent(
     return [...terms].sort((a, b) => pos(a.name) - pos(b.name));
   }
 
-  function loadTerms(rawMap: unknown, parent: Definition | Theorem | Remark): Term[] {
-    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return [];
-    return Object.entries(rawMap as Record<string, unknown>).flatMap(([key, v]) => {
-      if (!v || typeof v !== 'object' || Array.isArray(v)) return [];
-      const obj = v as Record<string, unknown>;
-      const id  = genId();
-      const synonyms = Array.isArray(obj['synonyms'])
-        ? (obj['synonyms'] as unknown[]).filter((s): s is string => typeof s === 'string')
-        : [];
-      const term: Term = { id, name: key, slug: str(obj, 'slug', ''), display: str(obj, 'display', ''), canonical: str(obj, 'canonical', key), synonyms, parent };
+  // A term the site build would reject fails the file, as the build does, so the
+  // entity isn't loaded and a save can't write the map without it.
+  function loadTerms(rawMap: unknown, parent: Definition | Theorem | Proof | Remark): Term[] {
+    const { terms, errors } = readTerms(rawMap, parent.locale, termCases);
+    if (errors.length > 0) throw new Error(errors.join('; '));
+    return Object.entries(terms ?? {}).map(([key, read]) => {
+      const id = genId();
+      const term: Term = {
+        id, name: key, slug: read.slug ?? '', display: typeof read.display === 'string' ? read.display : '',
+        default: read.default, variants: read.variants, parent,
+      };
       reg(id, term);
-      return [term];
+      return term;
     });
   }
 
@@ -528,8 +533,8 @@ export function loadContent(
           ...readClaimLabel(data),
           terms: [], references: noReferences(), body: [], remarks: [], namespace,
         };
-        registerFile(id, filePath); reg(id, def); regRef(key, id);
         def.terms      = loadTerms(data['terms'], def);
+        registerFile(id, filePath); reg(id, def); regRef(key, id);
         def.references = loadReferences(filePath, 'entity', def, data);
         def.body       = loadBlocks(data['body'], def);
         const defText  = collectBlockText(def.body);
@@ -546,8 +551,8 @@ export function loadContent(
           ...readClaimLabel(data),
           terms: [], references: noReferences(), body: [], proofs: [], remarks: [], namespace,
         };
-        registerFile(id, filePath); reg(id, thm); regRef(key, id);
         thm.terms      = loadTerms(data['terms'], thm);
+        registerFile(id, filePath); reg(id, thm); regRef(key, id);
         thm.references = loadReferences(filePath, 'entity', thm, data);
         thm.body       = loadBlocks(data['body'], thm);
         const thmText  = collectBlockText(thm.body);
@@ -561,11 +566,13 @@ export function loadContent(
         const proof: Proof = {
           id, filePath, type: 'proof', name, namespacePath: nsPath, locale: localeOf(data),
           ...readLabelFields(data),
-          references: noReferences(), body: [], remarks: [], namespace,
+          terms: [], references: noReferences(), body: [], remarks: [], namespace,
         };
+        proof.terms      = loadTerms(data['terms'], proof);
         registerFile(id, filePath); reg(id, proof); regRef(key, id);
         proof.references = loadReferences(filePath, 'entity', proof, data);
         proof.body       = loadBlocks(data['body'], proof);
+        proof.terms      = sortTermsByFirstOccurrence(proof.terms, collectBlockText(proof.body));
         remarkNames.set(id, strArr(data, 'remarks'));
         return proof;
       }
@@ -577,8 +584,8 @@ export function loadContent(
         ...readClaimLabel(data),
         terms: [], references: noReferences(), body: [], namespace,
       };
-      registerFile(id, filePath); reg(id, rem); regRef(key, id);
       rem.terms      = loadTerms(data['terms'], rem);
+      registerFile(id, filePath); reg(id, rem); regRef(key, id);
       rem.references = loadReferences(filePath, 'entity', rem, data);
       rem.body       = loadBlocks(data['body'], rem);
       const remText  = collectBlockText(rem.body);

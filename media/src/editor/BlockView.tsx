@@ -1,6 +1,10 @@
 import { useRef, useEffect, useState } from 'react';
 import { useSelectionContext } from './contexts/SelectionContext';
 import { useBlockOpsContext } from './contexts/BlockOpsContext';
+import { useTermPopupHost } from './contexts/TermPopupContext';
+import { referencedTerm } from './termDeletionGuard';
+import { termsIn } from './termDraft';
+import { referencedTermLine, retargetAdvice } from '../shared/termWords';
 import NarrativeBlock     from './blocks/NarrativeBlock';
 import FormulaBlock       from './blocks/FormulaBlock';
 import ClaimBlock         from './blocks/ClaimBlock';
@@ -12,7 +16,7 @@ import FigureBlock        from './blocks/FigureBlock';
 import SubsectionBlock    from './blocks/SubsectionBlock';
 import DetailsBlock       from './blocks/DetailsBlock';
 import EmbedBlock         from './blocks/EmbedBlock';
-import type { ContentBlock, ContentClaimBlock } from '../shared/types';
+import type { ContentBlock, ContentClaimBlock, TermReferenceCount } from '../shared/types';
 
 interface Props {
   block: ContentBlock;
@@ -48,11 +52,45 @@ const BLOCK_COMPONENT: Record<ContentBlock['blockType'], React.ComponentType<{ b
   details:          DetailsBlock,
 };
 
+/** One line per term in the block that other files reference, empty when the block deletes freely. */
+function referencedTermLines(block: ContentBlock, referencedElsewhere: (termId: string) => TermReferenceCount | undefined): string[] {
+  return termsIn(block).flatMap((term) => {
+    const counts = referencedElsewhere(term.id);
+    return counts ? [referencedTermLine(referencedTerm(term, counts))] : [];
+  });
+}
+
 export default function BlockView({ block, onBlockChange }: Props) {
   const { selectedId, onSelectBlock }                  = useSelectionContext();
   const { moveBlock, canMoveBlock, deleteBlock }       = useBlockOpsContext();
+  const termHost = useTermPopupHost();
   const blockRef = useRef<HTMLDivElement>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deletionBlocked, setDeletionBlocked] = useState<string[] | null>(null);
+
+  const blockingLines = () => (termHost ? referencedTermLines(block, (id) => termHost.referencedElsewhere(id)) : []);
+  const askToDelete = () => {
+    const lines = blockingLines();
+    if (lines.length > 0) setDeletionBlocked(lines);
+    else setConfirmingDelete(true);
+  };
+  const confirmDelete = () => {
+    setConfirmingDelete(false);
+    const lines = blockingLines();
+    if (lines.length > 0) setDeletionBlocked(lines);
+    else deleteBlock(block.id);
+  };
+
+  useEffect(() => {
+    if (!deletionBlocked) return;
+    const close = () => setDeletionBlocked(null);
+    document.addEventListener('keydown', close, true);
+    document.addEventListener('mousedown', close, true);
+    return () => {
+      document.removeEventListener('keydown', close, true);
+      document.removeEventListener('mousedown', close, true);
+    };
+  }, [deletionBlocked]);
 
   useEffect(() => {
     if (selectedId === block.id) blockRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -70,7 +108,7 @@ export default function BlockView({ block, onBlockChange }: Props) {
             <>
               <span className="block-action-label">Delete?</span>
               <button className="block-action-btn block-action-btn--confirm"
-                onClick={() => { deleteBlock(block.id); setConfirmingDelete(false); }}>Yes</button>
+                onClick={confirmDelete}>Yes</button>
               <button className="block-action-btn"
                 onClick={() => setConfirmingDelete(false)}>No</button>
             </>
@@ -85,11 +123,17 @@ export default function BlockView({ block, onBlockChange }: Props) {
                   onClick={() => moveBlock(block.id, 'down')}>▼</button>
               )}
               <button className="block-action-btn" title="Delete"
-                onClick={() => setConfirmingDelete(true)}>✕</button>
+                onClick={askToDelete}>✕</button>
             </>
           )}
         </div>
       </div>
+      {deletionBlocked && (
+        <div className="block-deletion-blocked" role="alert">
+          <ul>{deletionBlocked.map((line) => <li key={line}><strong>{line}</strong></li>)}</ul>
+          {retargetAdvice(deletionBlocked.length, 'the block')}
+        </div>
+      )}
       <div className="block-content">
         <Body block={block} onBlockChange={onBlockChange} />
       </div>

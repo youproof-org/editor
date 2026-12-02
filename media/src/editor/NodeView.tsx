@@ -1,19 +1,18 @@
 import { useMemo, useState } from 'react';
 import { useClient } from '../shared/clientContext';
-import { getAllBlocksText, sortByOccurrence } from './bracketScan';
 import { SelectionContext } from './contexts/SelectionContext';
 import { useContentObjectDraft } from './hooks/useContentObjectDraft';
 import { useSaveOnCtrlS } from './hooks/useSaveOnCtrlS';
 import { useEntitySelection } from './hooks/useEntitySelection';
 import BlockOpsProvider from './BlockOpsProvider';
-import BracketEditingProvider from './BracketEditingProvider';
 import TargetSelectionProvider from './TargetSelectionProvider';
-import TermEditingProvider from './TermEditingProvider';
+import LabelEditingProvider from './LabelEditingProvider';
 import ReferencePopupProvider from './ReferencePopupProvider';
+import TermPopupProvider from './TermPopupProvider';
+import TermFormProvider from './TermFormProvider';
 import EntityHeader from './EntityHeader';
 import { hasClaimBlock } from './labelPickerState';
 import EntityBody from './EntityBody';
-import EditorTabs from './EditorTabs';
 import { ReferenceDisplayStore, ReferenceDisplaysContext } from './referenceDisplays';
 
 interface Props { nodeId: string; }
@@ -25,13 +24,13 @@ export default function NodeView({ nodeId }: Props) {
     client.onNotification('referenceDisplaysChanged', () => store.refresh());
     return store;
   });
-  const { selectedId, setSelectedId, handleSelectId, handleSelectBlock } = useEntitySelection(nodeId);
+  const { selectedId, setSelectedId, handleSelectBlock } = useEntitySelection(nodeId);
   const {
     draft, setDraft, draftRef,
     targetObjects, setTargetObjects,
     error, setError,
     isDirty, setIsDirty, isDirtyRef,
-    markDirty,
+    markDirty, loadedTermIds,
   } = useContentObjectDraft({ nodeId, setSelectedId });
 
   const selectionCtx = useMemo(() => ({
@@ -41,20 +40,17 @@ export default function NodeView({ nodeId }: Props) {
 
   useSaveOnCtrlS({ nodeId, draft, isDirtyRef, setIsDirty, setError });
 
-  const terms       = draft !== null && 'terms' in draft ? draft.terms : null;
-  const bodyText    = draft ? getAllBlocksText(draft) : '';
-  const sortedTerms = useMemo(() => sortByOccurrence(terms ?? [], bodyText), [draft]);
-
   if (error) return <p className="msg">{error}</p>;
   if (!draft) return <p className="msg">Loading…</p>;
 
   return (
     <SelectionContext.Provider value={selectionCtx}>
     <ReferenceDisplaysContext.Provider value={referenceDisplays}>
-    <TermEditingProvider setDraft={setDraft} draftRef={draftRef} markDirty={markDirty}>
-    <BracketEditingProvider draft={draft} setDraft={setDraft} markDirty={markDirty}>
+    <LabelEditingProvider setDraft={setDraft} markDirty={markDirty}>
     <TargetSelectionProvider nodeId={nodeId} setDraft={setDraft} setTargetObjects={setTargetObjects} markDirty={markDirty} targetObjects={targetObjects}>
     <BlockOpsProvider draft={draft} setDraft={setDraft} markDirty={markDirty}>
+    <TermPopupProvider nodeId={nodeId} draftRef={draftRef} holdsTerms={'terms' in draft} loadedTermIds={loadedTermIds}>
+    <TermFormProvider nodeId={nodeId}>
     <ReferencePopupProvider nodeId={nodeId}>
       <div className="node-view">
         <div className="node-view-content">
@@ -75,17 +71,13 @@ export default function NodeView({ nodeId }: Props) {
             <EntityBody draft={draft} setDraft={setDraft} markDirty={markDirty} />
           </div>
         </div>
-        <EditorTabs
-          sortedTerms={sortedTerms}
-          terms={terms}
-          onSelect={handleSelectId}
-        />
       </div>
     </ReferencePopupProvider>
+    </TermFormProvider>
+    </TermPopupProvider>
     </BlockOpsProvider>
     </TargetSelectionProvider>
-    </BracketEditingProvider>
-    </TermEditingProvider>
+    </LabelEditingProvider>
     </ReferenceDisplaysContext.Provider>
     </SelectionContext.Provider>
   );

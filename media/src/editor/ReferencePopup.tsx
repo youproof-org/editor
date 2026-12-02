@@ -5,11 +5,13 @@ import { encodeReferenceToken, findReferenceTokens } from '../shared/referenceTo
 import type { ContentTargetObject, ReferenceChoices, ReferenceTargetChoice, ReferenceTokenSegment } from '../shared/types';
 import type { ReferencePopupRequest } from './contexts/ReferencePopupContext';
 import { useTargetSelectionContext } from './contexts/TargetSelectionContext';
+import { useTermFormHost } from './contexts/TermFormContext';
 import { useReferenceDisplays } from './referenceDisplays';
 import {
-  buildReferenceItem, candidateTemplates, canReorder, choicesByPath, draftFromItem, draftProblem, draftTarget, filterTemplates,
-  kindsKey, leavesItemUnchanged, orderedTargets, searchReferenceTargets, targetGroups, textFromSegments, textModeProblem,
-  type DraftTarget, type ReferenceDraft, type SearchHit,
+  addTermFormRequest, buildReferenceItem, candidateTemplates, canReorder, choicesByPath, draftFromItem, draftProblem, draftTarget,
+  draftTerm, draftVariant, filterTemplates, initialTermTemplate, kindsKey, leavesItemUnchanged, orderedTargets, searchReferenceTargets,
+  targetGroups, termTemplateRows, textFromSegments, textModeProblem, variantKey,
+  type DraftTarget, type ReferenceDraft, type SearchHit, type TermTemplateRow,
 } from './referencePopupModel';
 import { nearestScrollTop } from './referencePopupPlacement';
 import {
@@ -24,6 +26,8 @@ const POPUP_WIDTH = 480;
 
 interface Props {
   request: ReferencePopupRequest;
+  /** The panel's content object, which a term it defines is saved with. */
+  panelId: string;
   choices: ReferenceChoices | null;
   choicesError: string | null;
   onClose: () => void;
@@ -74,9 +78,12 @@ function HitRow({ hit, selected, onPick, rowRef }: { hit: SearchHit; selected: b
   else if (hit.kind === 'term') {
     body = <>
       <Badge type="term" />
-      <span className="ref-popup-target-label">{hit.text}</span>
-      <span className="ref-popup-dim">{hit.target.label}{hit.target.owner ? ` · ${hit.target.owner}` : ''}</span>
-      {hit.uses !== undefined && <span className="ref-popup-count">{hit.uses}</span>}
+      <span className="ref-popup-target-label">{hit.variant.canonical}</span>
+      <span className="ref-popup-dim">
+        {hit.variant.key !== hit.target.defaultVariant ? hit.target.label : ''}
+        {hit.target.owner ? `${hit.variant.key !== hit.target.defaultVariant ? ' · ' : ''}${hit.target.owner}` : ''}
+      </span>
+      {hit.variant.uses > 0 && <span className="ref-popup-count">{hit.variant.uses}</span>}
     </>;
   } else body = <TargetLine target={{ path: hit.target.path, kind: hit.target.kind }} choice={hit.target} />;
   return (
@@ -89,10 +96,11 @@ function HitRow({ hit, selected, onPick, rowRef }: { hit: SearchHit; selected: b
 
 const hitGroup = (hit: SearchHit): string => (hit.kind === 'term' ? 'Terms' : hit.kind === 'target' ? 'Numbered' : '');
 
-export default function ReferencePopup({ request, choices, choicesError, onClose }: Props) {
+export default function ReferencePopup({ request, panelId, choices, choicesError, onClose }: Props) {
   const { view } = request;
   const displays = useReferenceDisplays();
   const selection = useTargetSelectionContext();
+  const termForms = useTermFormHost();
   const popupRef = useRef<HTMLDivElement>(null);
   const selectedRowRef = useRef<HTMLDivElement>(null);
   const [, rerender] = useReducer((n: number) => n + 1, 0);
@@ -151,30 +159,34 @@ export default function ReferencePopup({ request, choices, choicesError, onClose
   const cancel = () => finish(cancelReferenceSpec());
   const confirmItem = (item: unknown) => finish(confirmReferenceSpec(view.state, item));
 
-  const problem = draft ? draftProblem(draft, templates) : undefined;
+  const problem = draft ? draftProblem(draft, templates, byPath) : undefined;
   const item = draft && !problem ? buildReferenceItem(draft, templates) : null;
   const itemPayload = item ? payloadOf(item) : null;
   useEffect(() => {
     if (itemPayload && view.dom.isConnected) view.dispatch({ effects: previewReference.of(itemPayload) });
   }, [itemPayload]);
 
-  const startDisplay = (targets: DraftTarget[], text = selectedText) => {
-    const candidates = candidateTemplates(templates, targets);
+  const startDisplay = (targets: DraftTarget[], variant?: string) => {
     setFilter('');
     setNotice(null);
-    setDraft(candidates.length > 0 && targets.every((t) => t.kind !== 'term')
-      ? { mode: 'template', display: candidates[0].name, text: '', targets }
-      : { mode: 'text', text, targets });
+    const term = draftTerm({ mode: 'template', variant, text: '', targets }, byPath);
+    const display = term
+      ? term.variant && initialTermTemplate(termTemplateRows(templates, targets[0], term.variant))
+      : candidateTemplates(templates, targets)[0]?.name;
+    setDraft(display
+      ? { mode: 'template', display, ...(variant !== undefined ? { variant } : {}), text: '', targets }
+      : { mode: 'text', text: selectedText || (term?.variant?.canonical ?? ''), ...(variant !== undefined ? { variant } : {}), targets });
   };
 
-  const addTarget = (target: DraftTarget) => {
+  const addTarget = (target: DraftTarget, variant?: string) => {
     const replace = adding?.replace;
     setDraft((d) => {
       if (!d) return d;
       const at = replace ? d.targets.findIndex((t) => t.path === replace) : -1;
       const rest = d.targets.filter((t) => t.path !== replace && t.path !== target.path);
       const targets = at >= 0 ? [...rest.slice(0, at), target, ...rest.slice(at)] : [...rest, target];
-      return { ...d, targets };
+      const { variant: _replaced, ...kept } = d;
+      return { ...kept, ...(variant !== undefined ? { variant } : {}), targets };
     });
     setAdding(null);
     setQuery('');
@@ -201,20 +213,18 @@ export default function ReferencePopup({ request, choices, choicesError, onClose
     return { ...d, targets };
   });
 
-  const chooseHit = (hit: SearchHit | undefined, more = false) => {
+  const chooseHit = (hit: SearchHit | undefined) => {
     if (!hit) return;
     if (adding) {
-      if (hit.kind === 'term' || hit.kind === 'target') addTarget(draftTarget(hit.target.path, byPath));
+      if (hit.kind === 'term') addTarget(draftTarget(hit.target.path, byPath), variantKey(hit.target, hit.variant.key));
+      else if (hit.kind === 'target') addTarget(draftTarget(hit.target.path, byPath));
       else if (hit.kind === 'url') addTarget({ path: hit.url, kind: 'external' });
       else if (hit.kind === 'path') addTarget(draftTarget(hit.path, byPath));
       return;
     }
     if (hit.kind === 'self') finish(confirmSelfReferenceSpec(view.state));
-    else if (hit.kind === 'term') {
-      const text = selectedText || hit.text;
-      if (more) startDisplay([draftTarget(hit.target.path, byPath)], text);
-      else confirmItem({ text, target: hit.target.path });
-    } else if (hit.kind === 'url') startDisplay([{ path: hit.url, kind: 'external' }]);
+    else if (hit.kind === 'term') startDisplay([draftTarget(hit.target.path, byPath)], variantKey(hit.target, hit.variant.key));
+    else if (hit.kind === 'url') startDisplay([{ path: hit.url, kind: 'external' }]);
     else if (hit.kind === 'path') startDisplay([draftTarget(hit.path, byPath)]);
     else startDisplay([draftTarget(hit.target.path, byPath)]);
   };
@@ -228,7 +238,7 @@ export default function ReferencePopup({ request, choices, choicesError, onClose
     }
     const target = draftTarget(result.path, byPath);
     if (adding) addTarget(target);
-    else startDisplay([target], selectedText || (target.kind === 'term' ? byPath.get(result.path)?.label ?? '' : ''));
+    else startDisplay([target]);
   };
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
@@ -272,14 +282,14 @@ export default function ReferencePopup({ request, choices, choicesError, onClose
     else if (e.key === 'ArrowDown') { e.preventDefault(); setHitIndex((i) => Math.min(i + 1, hits.length - 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setHitIndex((i) => Math.max(i - 1, 0)); }
     else if (e.key === 'Enter') { e.preventDefault(); chooseHit(hits[hitIndex]); }
-    else if (e.key === 'Tab' && !e.shiftKey && hits[hitIndex] && !adding) { e.preventDefault(); chooseHit(hits[hitIndex], true); }
+    else if (e.key === 'Tab' && !e.shiftKey && hits[hitIndex] && !adding) { e.preventDefault(); chooseHit(hits[hitIndex]); }
     else if (e.key === '[' && !adding) {
-      const action = secondBracketAction(query, request.insertTermMarker !== undefined);
+      const action = secondBracketAction(query, request.openTermPopup !== undefined);
       if (action === 'search') return;
       e.preventDefault();
-      if (action === 'term-marker') {
+      if (action === 'term-popup') {
         if (pickingRef.current) selection.onEndSelectTarget(null);
-        request.insertTermMarker!();
+        request.openTermPopup!();
         onClose();
       }
     } else if (e.key === '*' && query === '' && request.allowSelfReference && !adding) {
@@ -288,7 +298,12 @@ export default function ReferencePopup({ request, choices, choicesError, onClose
     }
   };
 
-  const candidates = draft ? candidateTemplates(templates, draft.targets) : [];
+  const term = draft ? draftTerm(draft, byPath) : undefined;
+  const termRows: TermTemplateRow[] | undefined = draft && term?.variant ? termTemplateRows(templates, draft.targets[0], term.variant) : undefined;
+  const missingFor = new Map((termRows ?? []).map((row) => [row.template.name, row.missing]));
+  const lacksForm = (name: string) => (missingFor.get(name) ?? []).length > 0;
+  const candidates = termRows ? termRows.map((row) => row.template) : draft ? candidateTemplates(templates, draft.targets) : [];
+  const firstTemplate = termRows ? initialTermTemplate(termRows) : candidates[0]?.name;
   const key = draft ? kindsKey(draft.targets.map((t) => t.kind)) : '';
   const previewOf = (name: string): Shown => (draft ? shownFor(buildReferenceItem({ ...draft, mode: 'template', display: name }, templates)) : { state: 'pending' });
   const previewText = (name: string) => {
@@ -296,23 +311,48 @@ export default function ReferencePopup({ request, choices, choicesError, onClose
     return shown.state === 'rendered' ? textFromSegments(shown.segments) : undefined;
   };
   const listed = draft ? filterTemplates(candidates, filter, previewText) : [];
+  const failsToRender = (name: string) => previewOf(name).state === 'error';
+  const renders = (name: string) => !lacksForm(name) && !failsToRender(name);
+  const selectedFails = draft?.mode === 'template' && draft.display !== undefined && failsToRender(draft.display);
+  const firstRendering = selectedFails && !editing ? candidates.find((t) => renders(t.name))?.name : undefined;
+  useEffect(() => {
+    if (firstRendering) setDraft((d) => (d && d.mode === 'template' && d.display !== firstRendering ? { ...d, display: firstRendering } : d));
+  }, [selectedFails, firstRendering]);
 
   const chooseTemplate = (name: string) => setDraft((d) => (d ? { ...d, mode: 'template', display: name } : d));
   const moveTemplate = (step: number) => {
-    if (listed.length === 0) return;
-    const at = listed.findIndex((t) => t.name === draft?.display);
-    chooseTemplate(listed[Math.max(0, Math.min(listed.length - 1, at + step))].name);
+    const selectable = listed.filter((t) => renders(t.name));
+    if (selectable.length === 0) return;
+    const at = selectable.findIndex((t) => t.name === draft?.display);
+    chooseTemplate(selectable[Math.max(0, Math.min(selectable.length - 1, at + step))].name);
+  };
+  const chooseVariant = (key: string) => setDraft((d) => {
+    if (!d || !term) return d;
+    const { variant: _previous, ...rest } = d;
+    const variant = variantKey(term.choice, key);
+    const next: ReferenceDraft = { ...rest, ...(variant !== undefined ? { variant } : {}) };
+    const chosen = draftVariant(term.choice, variant);
+    if (d.mode !== 'template' || !chosen) return next;
+    const rows = termTemplateRows(templates, d.targets[0], chosen);
+    const keeps = rows.some((row) => row.template.name === d.display && row.missing.length === 0);
+    return keeps ? next : { ...next, display: initialTermTemplate(rows) ?? d.display };
+  });
+  const addForm = (caseKey: string) => {
+    if (!term?.variant) return;
+    const { request: formRequest } = addTermFormRequest(term.choice, term.variant.key, caseKey, panelId);
+    cancel();
+    termForms?.addTermForm(formRequest);
   };
   const switchMode = (mode: 'template' | 'text') => setDraft((d) => {
     if (!d || d.mode === mode) return d;
-    if (mode === 'template') return { ...d, mode, display: d.display ?? candidates[0]?.name };
+    if (mode === 'template') return { ...d, mode, display: d.display ?? firstTemplate };
     const rendered = item ? displays?.get(payloadOf(item)) : undefined;
     const text = d.text || (rendered && rendered.error === undefined ? textFromSegments(rendered.segments) : '');
     return { ...d, mode, text };
   });
 
   const confirmDraft = () => {
-    if (!item || !draft) return;
+    if (!item || !draft || selectedFails) return;
     if (editing && leavesItemUnchanged(original?.item, draft, templates)) finish(cancelReferenceSpec());
     else confirmItem(item);
   };
@@ -384,7 +424,7 @@ export default function ReferencePopup({ request, choices, choicesError, onClose
       </div>
       {notice && <div className="ref-popup-message ref-popup-problem">{notice}</div>}
       <div className="ref-popup-footer">
-        <span>{adding ? 'Enter add · Esc' : 'Enter insert · Tab more · Esc'}</span>
+        <span>{adding ? 'Enter add · Esc' : 'Enter choose · Esc'}</span>
         <span className="ref-popup-actions">
           {adding && <button className="ref-popup-btn" onClick={() => { setAdding(null); setQuery(''); }}>Back</button>}
           <button className="ref-popup-btn" disabled={selection.selectingSelectorId !== null} onClick={pickInSidebar}>Pick in sidebar</button>
@@ -411,6 +451,13 @@ export default function ReferencePopup({ request, choices, choicesError, onClose
               return (
                 <div key={target.path} className="ref-popup-row ref-popup-row--static">
                   <TargetLine target={target} choice={choice} />
+                  {term && term.choice === choice && (
+                    <select className="ref-popup-select" title="The word the reference renders"
+                      value={term.variant?.key ?? ''} onChange={(e) => chooseVariant(e.target.value)}>
+                      {!term.variant && <option value="">{draft.variant} (not a variant of this term)</option>}
+                      {(choice.variants ?? []).map((variant) => <option key={variant.key} value={variant.key}>{variant.canonical}</option>)}
+                    </select>
+                  )}
                   {stale && <span className="ref-popup-warning" data-tip={`'${target.path}' is not in the content the editor loaded.`}>not found</span>}
                   {stale && <button className="ref-popup-btn" onClick={() => setAdding({ replace: target.path })}>Re-pick</button>}
                   {reorder && <>
@@ -447,11 +494,33 @@ export default function ReferencePopup({ request, choices, choicesError, onClose
           {listed.length === 0 && <div className="ref-popup-message">No template matches.</div>}
           {listed.map((template) => {
             const selected = template.name === draft.display;
+            const [missing] = missingFor.get(template.name) ?? [];
+            if (missing) {
+              return (
+                <div key={template.name} className="ref-popup-row ref-popup-row--static ref-popup-row--disabled"
+                  ref={selected ? selectedRowRef : undefined}>
+                  <span className="ref-popup-dim" data-tip={`'${term!.variant!.canonical}' has no '${missing}' form`}>no &apos;{missing}&apos; form</span>
+                  <button className="ref-popup-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => addForm(missing)}>Add this form</button>
+                  <span className="ref-popup-dim ref-popup-name" title={template.name}>{template.name}</span>
+                  <span className="ref-popup-count">{template.uses[key] ?? ''}</span>
+                </div>
+              );
+            }
+            if (failsToRender(template.name)) {
+              return (
+                <div key={template.name} className="ref-popup-row ref-popup-row--static ref-popup-row--disabled"
+                  ref={selected ? selectedRowRef : undefined}>
+                  <Rendered shown={previewOf(template.name)} fallback={template.name} />
+                  <span className="ref-popup-dim ref-popup-name" title={template.name}>{template.name}</span>
+                  <span className="ref-popup-count">{template.uses[key] ?? ''}</span>
+                </div>
+              );
+            }
             return (
               <div key={template.name} ref={selected ? selectedRowRef : undefined}
                 className={`ref-popup-row${selected ? ' ref-popup-row--selected' : ''}`}
                 onMouseDown={(e) => { e.preventDefault(); chooseTemplate(template.name); }}
-                onDoubleClick={() => { if (!draftProblem({ ...draft, mode: 'template', display: template.name }, templates)) confirmItem(buildReferenceItem({ ...draft, mode: 'template', display: template.name }, templates)); }}>
+                onDoubleClick={() => { if (!draftProblem({ ...draft, mode: 'template', display: template.name }, templates, byPath)) confirmItem(buildReferenceItem({ ...draft, mode: 'template', display: template.name }, templates)); }}>
                 <Rendered shown={previewOf(template.name)} fallback={template.name} />
                 <span className="ref-popup-dim ref-popup-name" title={template.name}>{template.name}</span>
                 <span className="ref-popup-count">{template.uses[key] ?? ''}</span>
@@ -475,7 +544,7 @@ export default function ReferencePopup({ request, choices, choicesError, onClose
         <span>{editing ? 'Enter apply · Esc' : 'Enter insert · Esc'}</span>
         <span className="ref-popup-actions">
           {editing && <button className="ref-popup-btn" onClick={remove}>Remove</button>}
-          <button className="ref-popup-btn ref-popup-btn--primary" disabled={!item} onClick={confirmDraft}>{editing ? 'Apply' : 'Insert'}</button>
+          <button className="ref-popup-btn ref-popup-btn--primary" disabled={!item || selectedFails} onClick={confirmDraft}>{editing ? 'Apply' : 'Insert'}</button>
         </span>
       </div>
     </>;

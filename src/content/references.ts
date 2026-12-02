@@ -211,11 +211,14 @@ export function numberReferences(file: Holder, kind: ReferenceFileKind): unknown
 // The style the content's lists are written in: one flow mapping per line, each
 // value plain when YAML reads it back the same and quoted otherwise, as
 // scripts/migrate-display-templates.mjs in the content repo writes them.
-const PLAIN_SAFE = /^[\p{L}][\p{L}\p{N} .-]*[\p{L}\p{N}.]$|^[\p{L}]$/u;
+const PLAIN_SAFE = /^[\p{L}\p{N}][\p{L}\p{N} .-]*[\p{L}\p{N}.]$|^[\p{L}]$/u;
+// Words a YAML 1.1 reader takes for a boolean or null, such as the suffixes 'n' and 'on',
+// are quoted, as the content repo writes them.
+const YAML_11_WORD = /^(y|yes|n|no|true|false|on|off|null)$/i;
 
 function flowScalar(value: string): string {
   const candidates: string[] = [];
-  if (PLAIN_SAFE.test(value)) candidates.push(value);
+  if (PLAIN_SAFE.test(value) && !YAML_11_WORD.test(value)) candidates.push(value);
   if (!/[\n\r\t]/.test(value)) candidates.push(`'${value.replace(/'/g, "''")}'`);
   for (const candidate of candidates) {
     try {
@@ -227,7 +230,8 @@ function flowScalar(value: string): string {
   return JSON.stringify(value);
 }
 
-function flowValue(value: unknown): string {
+/** A value as one line of YAML flow style. */
+export function flowValue(value: unknown): string {
   if (typeof value === 'string') return flowScalar(value);
   if (Array.isArray(value)) return `[${value.map(flowValue).join(', ')}]`;
   if (value !== null && typeof value === 'object') {
