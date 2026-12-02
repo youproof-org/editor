@@ -65,7 +65,7 @@ test('Backspace after a reference and Delete before one remove it whole, and und
   assert.equal(await field.innerText(), 'Ekkor  szerint:')
   await page.keyboard.press('ControlOrMeta+z'); await pause(page)
   assert.equal(await field.innerText(), 'Ekkor [osztó] szerint:')
-  await page.keyboard.press('ControlOrMeta+Shift+z'); await pause(page)
+  await page.keyboard.press('ControlOrMeta+Shift+Z'); await pause(page)
   assert.equal(await field.innerText(), 'Ekkor  szerint:')
   await page.keyboard.press('ControlOrMeta+z'); await pause(page)
   await clickAt(field, 'Ekkor', { after: true })

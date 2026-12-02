@@ -40,7 +40,7 @@ test('[ then a term, Enter and Enter inserts the bare term-label reference, a sa
   assert.match(await field.innerText(), /csak eggyel \[prím\] és önmagával/)
   await page.keyboard.press('ControlOrMeta+z'); await pause(page)
   assert.doesNotMatch(await field.innerText(), /eggyel \[prím\]/)
-  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await page.keyboard.press('ControlOrMeta+Shift+Z')
   await waitFor(async () => /eggyel \[prím\]/.test(await field.innerText()), { timeout: 2000 })
     .catch(async () => assert.fail(`the redo did not bring the reference back: ${await field.innerText()}`))
   await save(page)

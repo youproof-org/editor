@@ -354,7 +354,7 @@ test('undo brings a deleted term back whole, so a save leaves its file as it was
   await page.keyboard.press('Backspace')
   await page.keyboard.press('ControlOrMeta+z'); await pause(page)
   assert.equal(await termTokens(field).count(), 1)
-  await page.keyboard.press('ControlOrMeta+Shift+z'); await pause(page)
+  await page.keyboard.press('ControlOrMeta+Shift+Z'); await pause(page)
   assert.equal(await termTokens(field).count(), 0)
   await page.keyboard.press('ControlOrMeta+z'); await pause(page)
   await touchAndSave(page, field)
@@ -400,7 +400,7 @@ test('a variant added with a case, renamed and removed in the popup saves each t
   await termTokens(field).click()
   assert.deepEqual(await words(page), ['többszörös', 'sokszoros'], 'undo brings back the term as it was')
   await page.keyboard.press('Escape')
-  await page.keyboard.press('ControlOrMeta+Shift+z'); await pause(page)
+  await page.keyboard.press('ControlOrMeta+Shift+Z'); await pause(page)
   await save(page)
   assert.deepEqual(variants().tobbes, { canonical: 'többes', synonym: true, cases: { [caseKey]: { base: 'többes', suffix: 'e' } } })
 
