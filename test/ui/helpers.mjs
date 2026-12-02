@@ -53,18 +53,18 @@ export const caretText = (field) => field.evaluate((root) => {
 
 export const pause = (page, ms = 80) => page.waitForTimeout(ms)
 
-/** Make the panel dirty without changing it, then save it with Cmd+S. */
+/** Make the panel dirty without changing it, then save it with Cmd+S, or Ctrl+S off macOS. */
 export async function touchAndSave(page, field) {
   await field.click()
   if (await page.locator('.ref-popup').count() > 0) await page.keyboard.press('Escape')
-  await page.keyboard.press('Meta+ArrowDown')
+  await page.keyboard.press('ControlOrMeta+End')
   await page.keyboard.type('x')
   await page.keyboard.press('Backspace')
   await save(page)
 }
 
 export async function save(page) {
-  await page.keyboard.press('Meta+s')
+  await page.keyboard.press('ControlOrMeta+s')
   await page.waitForFunction(() => !document.querySelector('.entity-dirty'), null, { timeout: 5000 })
   await page.waitForTimeout(100)
 }

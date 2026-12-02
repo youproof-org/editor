@@ -38,9 +38,9 @@ test('[ then a term, Enter and Enter inserts the bare term-label reference, a sa
   assert.equal(await popup(page).count(), 0)
   assert.deepEqual((await tokenTexts(field)).slice(0, 2), ['[prím]', '[prím]'])
   assert.match(await field.innerText(), /csak eggyel \[prím\] és önmagával/)
-  await page.keyboard.press('Meta+z'); await pause(page)
+  await page.keyboard.press('ControlOrMeta+z'); await pause(page)
   assert.doesNotMatch(await field.innerText(), /eggyel \[prím\]/)
-  await page.keyboard.press('Meta+Shift+z'); await pause(page)
+  await page.keyboard.press('ControlOrMeta+Shift+z'); await pause(page)
   await save(page)
   const list = s.read(PRIMEK).split('body:')[0]
   assert.match(list, /references:\n  - \{ text: '\[prím\]', target: definitions\.prim\.terms\.prime \}\n  - \{ display: term-label, target: definitions\.prim\.terms\.prime \}\n  - \{ text: '\[prím\]', target: definitions\.prim\.terms\.prime \}\n/)
@@ -58,8 +58,8 @@ test('[ types a plain [ inside $...$, inside ^...^ and after an unclosed $, and 
     await page.keyboard.type('[')
     assert.equal(await popup(page).count(), 0, shows)
     assert.ok((await field.innerText()).includes(shows), await field.innerText())
-    await page.keyboard.press('Meta+z'); await pause(page)
-    while ((await field.innerText()) !== 'Egy gépelt szöveg:') { await page.keyboard.press('Meta+z'); await pause(page, 30) }
+    await page.keyboard.press('ControlOrMeta+z'); await pause(page)
+    while ((await field.innerText()) !== 'Egy gépelt szöveg:') { await page.keyboard.press('ControlOrMeta+z'); await pause(page, 30) }
   }
 })
 
