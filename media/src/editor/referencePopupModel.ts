@@ -1,9 +1,11 @@
 import { isExternalTarget, parseFqn } from '@youproof.org/content-model';
 import { checkLinkText, targetCountError, type DisplayTemplate } from '@youproof.org/display-templates';
 import type {
-  DisplayTemplateChoice, ReferenceChoices, ReferenceTargetChoice, ReferenceTokenSegment, TermVariantChoice,
+  AddTermFormRequest, DisplayTemplateChoice, ReferenceChoices, ReferenceTargetChoice, ReferenceTokenSegment, TermVariantChoice,
 } from '../shared/types';
 import { fold } from './textFold';
+
+export type { AddTermFormRequest };
 
 /** A target in the popup's draft: one the catalogue has, a URL, or a path the editor doesn't load. */
 export interface DraftTarget {
@@ -234,16 +236,6 @@ export function draftTerm(
   if (draft.targets.length !== 1) return undefined;
   const choice = byPath.get(draft.targets[0].path);
   return choice?.kind === 'term' ? { choice, variant: draftVariant(choice, draft.variant) } : undefined;
-}
-
-/** What "add this form" asks for: the case of a term's variant, to be added in the term's popup. */
-export interface AddTermFormRequest {
-  termId: string;
-  termPath: string;
-  /** The entity that defines the term, whose panel saves the new form. */
-  ownerId: string;
-  variant: string;
-  caseKey: string;
 }
 
 /**

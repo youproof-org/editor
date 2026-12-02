@@ -97,6 +97,7 @@ const vsCodeTheme = EditorView.theme({
     outline: '1px solid #c8a832',
     borderRadius: '2px',
   },
+  '.cm-tooltip:has(> .cm-yp-term-blocked-tip)': { border: 'none', background: 'transparent' },
   '.cm-yp-ref':     { color: '#9b72d0' },
   '.cm-yp-ref-pending': { opacity: '0.6' },
   '.cm-yp-ref-error': {
@@ -268,6 +269,10 @@ const CodeMirrorField = forwardRef<CodeMirrorFieldHandle, Props>(function CodeMi
             holdsTerms,
             fileTermNames: () => termHostRef.current?.fileTermNames() ?? [],
             ownTermIds: () => termHostRef.current?.ownTermIds() ?? new Set<string>(),
+            guard: {
+              referencedElsewhere: (termId) => termHostRef.current?.referencedElsewhere(termId),
+              showReferences: (view, from, to) => { openTermEditorRef.current(view, 'edit', from, to); },
+            },
           }),
           termTokenClick.of((view, from, to) => { openTermEditorRef.current(view, 'edit', from, to); }),
           ...(bracketAutocomplete ? [syntaxPlugin] : []),
@@ -283,8 +288,12 @@ const CodeMirrorField = forwardRef<CodeMirrorFieldHandle, Props>(function CodeMi
       parent: containerRef.current!,
     });
     viewRef.current = view;
+    const unregister = termHostRef.current?.registerField(view);
 
-    return () => view.destroy();
+    return () => {
+      unregister?.();
+      view.destroy();
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

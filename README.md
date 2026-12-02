@@ -7,6 +7,10 @@ VS Code extension for editing YAML content files for youproof.org
 - `youproof.servicesRoot`: a services checkout. The editor reads its locales from `apps/website/lib/i18n/locales.json` and the label variants and case keys from `apps/website/lib/i18n/labels.json`, which the terms' cases are checked against and the term popup offers, at startup and on every content reload. Absolute, or relative to the workspace root. When unset, it is `<contentRoot>/../../services`, a `services` folder beside the content repo.
 - `youproof.defaultLocale`: the locale loaded on startup. It must be one of the locales in `locales.json`; any other value is an error and no content loads. When unset, the first locale in `locales.json` is used.
 
+## Terms other files reference
+
+A term that references in other files name can't be deleted from the text: Backspace, Delete, typing over or cutting a selection that holds it, undo, and deleting a block that holds it are refused, with an error at the term or the block naming how often it is referenced from how many other files, and the save refuses a file that leaves such a term out. The counts are those of the files as loaded or last saved. The reference popup's "Add this form" on a term of another file opens that file's panel and its term popup there, and that panel's save writes the new form. See `docs/extension-messaging.md` (`getTermPopupData`, `requestTermForm`).
+
 ## Building
 
 The extension bundles two packages from a services checkout, `@youproof.org/content-model` and `@youproof.org/display-templates` (`packages/*/src` there), so building needs one. The build looks in `SERVICES_DIR` when it is set, and otherwise in a `services` folder beside this repo, and stops with an error naming the path when the packages aren't there. This is separate from `youproof.servicesRoot`, which is where the installed extension reads its data at runtime.

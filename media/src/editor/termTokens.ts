@@ -6,6 +6,7 @@ import type { ContentTerm } from '../shared/types';
 import { displayParts, encodeTermToken, findTermTokens, newTermId, termPlainText } from './termToken';
 import { termPopupField, termTokenClick } from './termPopupState';
 import { termCanonical } from '../shared/termWords';
+import { blockedDeletionField, termDeletionGuard, type TermDeletionGuardOptions } from './termDeletionGuard';
 
 /** What a term token shows: its display with each bold-italic part in brackets, or why it shows something else. */
 export interface TermTokenView {
@@ -30,16 +31,23 @@ export function termTokenText(view: TermTokenView): string {
   return view.parts.map((part) => (part.marked ? `[${part.text}]` : part.text)).join('');
 }
 
+interface TermWidgetMarks {
+  /** The term popup edits this token. */
+  active: boolean;
+  /** A deletion of this token was just refused. */
+  blocked: boolean;
+}
+
 class TermWidget extends WidgetType {
   private readonly key: string;
-  constructor(readonly view: TermTokenView, readonly role: 'token' | 'active' = 'token') {
+  constructor(readonly view: TermTokenView, readonly marks: TermWidgetMarks = { active: false, blocked: false }) {
     super();
-    this.key = JSON.stringify([view, role]);
+    this.key = JSON.stringify([view, marks]);
   }
   eq(other: TermWidget): boolean { return other.key === this.key; }
   toDOM(editor: EditorView): HTMLElement {
     const span = document.createElement('span');
-    span.className = `cm-yp-term cm-yp-term-${this.view.state}${this.role === 'active' ? ' cm-yp-term-active' : ''}`;
+    span.className = `cm-yp-term cm-yp-term-${this.view.state}${this.marks.active ? ' cm-yp-term-active' : ''}${this.marks.blocked ? ' cm-yp-term-blocked' : ''}`;
     if (this.view.reason) span.dataset.tip = this.view.reason;
     span.addEventListener('mousedown', (event) => {
       const open = editor.state.facet(termTokenClick);
@@ -66,15 +74,21 @@ class TermWidget extends WidgetType {
 
 function termDecorations(state: EditorState): DecorationSet {
   const session = state.field(termPopupField, false) ?? null;
+  const blocked = state.field(blockedDeletionField, false)?.tokens ?? [];
   return Decoration.set(findTermTokens(state.doc.toString()).map((token) => {
-    const active = session?.mode === 'edit' && session.from === token.from;
-    return Decoration.replace({ widget: new TermWidget(termTokenView(token.term), active ? 'active' : 'token') }).range(token.from, token.to);
+    const marks = {
+      active: session?.mode === 'edit' && session.from === token.from,
+      blocked: blocked.some((b) => b.from === token.from),
+    };
+    return Decoration.replace({ widget: new TermWidget(termTokenView(token.term), marks) }).range(token.from, token.to);
   }), true);
 }
 
+const changes = <T>(tr: Transaction, field: StateField<T>): boolean => tr.startState.field(field, false) !== tr.state.field(field, false);
+
 const termTokenField = StateField.define<DecorationSet>({
   create: termDecorations,
-  update: (decorations, tr) => (tr.docChanged || tr.startState.field(termPopupField, false) !== tr.state.field(termPopupField, false)
+  update: (decorations, tr) => (tr.docChanged || changes(tr, termPopupField) || changes(tr, blockedDeletionField)
     ? termDecorations(tr.state)
     : decorations),
   provide: (field) => [
@@ -146,6 +160,8 @@ export interface TermTokenOptions {
   fileTermNames?: () => Iterable<string>;
   /** The ids of the terms the file had when it was loaded, which a term pasted from elsewhere must not reuse. */
   ownTermIds?: () => ReadonlySet<string>;
+  /** Keep the tokens of terms other files reference from being deleted. */
+  guard?: TermDeletionGuardOptions;
 }
 
 /**
@@ -198,9 +214,12 @@ const pastedTerms = (options: TermTokenOptions) => EditorState.transactionFilter
 /**
  * Show each term token the text holds as one atomic unit, in gold, as its display
  * with each bold-italic part in brackets, so the caret steps over it and Backspace
- * or Delete removes it whole. A pasted token whose key the file already defines,
- * or one pasted where no term can be, becomes its words.
+ * or Delete removes it whole, unless other files reference its term. A pasted
+ * token whose key the file already defines, or one pasted where no term can be,
+ * becomes its words.
  */
 export function termTokens(options: TermTokenOptions = {}): Extension {
-  return [termPopupField, termTokenField, keepTermsWhole, pastedTerms(options)];
+  return [
+    termPopupField, ...(options.guard ? [termDeletionGuard(options.guard)] : []), termTokenField, keepTermsWhole, pastedTerms(options),
+  ];
 }

@@ -1,7 +1,7 @@
 import { KeyboardEvent, ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { GetTermPopupDataResponse } from '../shared/types';
+import type { ContentTerm, GetTermPopupDataResponse } from '../shared/types';
 import { deriveSlugFromCanonical } from '../shared/slug';
-import type { TermPopupRequest } from './contexts/TermPopupContext';
+import type { TermPopupFocus, TermPopupRequest } from './contexts/TermPopupContext';
 import { useReferencePopupPlacement, type PopupAnchor } from './hooks/useReferencePopupPlacement';
 import {
   addCase, addVariant, freeCaseKeys, removeCase, removeVariant, setCase, setDefaultVariant, setSynonym, setVariantWord,
@@ -27,6 +27,21 @@ interface Props {
 
 const references = (n: number): string => `${n} ${n === 1 ? 'reference' : 'references'}`;
 
+/**
+ * The form the popup opens with. Asked to add a form, it opens the variant and
+ * gives it a row for the case, or finds the row the variant already has for it.
+ */
+function startingForm(term: ContentTerm | undefined, focus: TermPopupFocus | undefined): { form: TermForm; open: ReadonlySet<string>; caseId?: string } {
+  const form = termForm(term);
+  const row = focus ? form.rows.find((r) => r.loadedKey === focus.variant) : undefined;
+  if (!focus || !row) return { form, open: new Set() };
+  const existing = row.cases.find((c) => c.key === focus.caseKey);
+  if (existing) return { form, open: new Set([row.id]), caseId: existing.id };
+  const added = addCase(form, row.id, focus.caseKey);
+  const cases = added.rows.find((r) => r.id === row.id)!.cases;
+  return { form: added, open: new Set([row.id]), caseId: cases[cases.length - 1].id };
+}
+
 /** The display a term gets while the author hasn't written one: its word, set in bold italic. */
 const displayFor = (word: string): string => (word ? `[${word}]` : '');
 
@@ -37,8 +52,9 @@ export default function TermPopup({ request, data, dataError, fileTermNames, onC
   const focusRef = useRef<HTMLInputElement>(null);
   const [original] = useState(() => (editing ? findTermTokens(view.state.sliceDoc(request.from, request.to))[0]?.term : undefined));
   const damaged = editing && !original;
-  const [form, setForm] = useState<TermForm>(() => termForm(original));
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const [start] = useState(() => startingForm(original, request.focus));
+  const [form, setForm] = useState<TermForm>(start.form);
+  const [open, setOpen] = useState<ReadonlySet<string>>(start.open);
   const [otherNames] = useState<ReadonlySet<string>>(() => {
     const names = fileTermNames();
     const own = original ? names.indexOf(original.name) : -1;
@@ -50,7 +66,10 @@ export default function TermPopup({ request, data, dataError, fileTermNames, onC
   const problems = useMemo(() => termFormProblems(form, { otherNames, cases }), [form, otherNames, cases]);
   const keys = variantKeys(form);
 
-  useLayoutEffect(() => { focusRef.current?.focus(); }, []);
+  useLayoutEffect(() => {
+    const caseBase = start.caseId ? popupRef.current?.querySelector<HTMLInputElement>(`[data-case-row="${start.caseId}"] input[aria-label="Base"]`) : null;
+    (caseBase ?? focusRef.current)?.focus();
+  }, []);
 
   const finish = (spec: Parameters<typeof view.dispatch>[0]) => {
     if (view.dom.isConnected) {
@@ -178,7 +197,7 @@ export default function TermPopup({ request, data, dataError, fileTermNames, onC
                 <div className="term-popup-cases-list">
                   {row.cases.length === 0 && <div className="ref-popup-message">No cases. A variant needs only the cases its references use.</div>}
                   {row.cases.map((c) => (
-                    <div key={c.id} className="term-popup-case">
+                    <div key={c.id} className="term-popup-case" data-case-row={c.id}>
                       <select className="term-popup-select" value={c.key} aria-label="Case"
                         onChange={(e) => { const key = e.target.value; setForm((f) => setCase(f, row.id, c.id, { key })); }}>
                         {[c.key, ...free].filter((key, at, all) => all.indexOf(key) === at).map((key) => (
@@ -217,6 +236,11 @@ export default function TermPopup({ request, data, dataError, fileTermNames, onC
             : counts === undefined ? 'No saved references name this term yet.'
             : `${references(counts.total)} in the loaded content name this term${counts.otherFiles > 0 ? `, ${counts.otherFiles} of them from other files` : ''}.`}
         </div>
+      )}
+      {original && counts && counts.fromOtherFiles.length > 0 && (
+        <ul className="term-popup-files" aria-label="Files that reference this term">
+          {counts.fromOtherFiles.map((entry) => <li key={entry.file}>{entry.file}: {references(entry.references)}</li>)}
+        </ul>
       )}
       {termFormWarnings(form, original?.name, counts).map((warning) => (
         <div key={warning} className="ref-popup-message ref-popup-warning">{warning}</div>

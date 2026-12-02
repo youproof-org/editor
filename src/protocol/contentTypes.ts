@@ -250,6 +250,13 @@ export interface TermReferenceCount {
   otherFiles: number;
   /** An item without `variant` counts for the term's default variant. */
   variants: Record<string, number>;
+  /** The other files whose references name the term, by path under the content root, and how many each has. */
+  fromOtherFiles: TermReferenceFile[];
+}
+
+export interface TermReferenceFile {
+  file: string;
+  references: number;
 }
 
 export interface GetTermPopupDataResponse {
@@ -257,4 +264,29 @@ export interface GetTermPopupDataResponse {
   cases: string[];
   /** By the id of each term the panel's file defines as it was loaded or last saved. */
   references: Record<string, TermReferenceCount>;
+}
+
+// ─── Adding a term's form ─────────────────────────────────────────────────────
+
+/** A case to add to a term's variant in the term popup of the panel of `ownerId`, the entity that defines the term. */
+export interface AddTermFormRequest {
+  termId: string;
+  termPath: string;
+  ownerId: string;
+  variant: string;
+  caseKey: string;
+}
+
+/** A form to add in another panel: the host opens the owner's panel and hands it the request once that panel is ready. */
+export interface RequestTermFormRequest extends AddTermFormRequest {
+  /** The panel that asks, kept open beside the owner's. */
+  openedFrom: string;
+}
+
+/** The panel `id` has loaded its content object and shows its fields. */
+export interface PanelReadyRequest { id: string; }
+
+export interface PanelReadyResponse {
+  /** The form the host held for the panel until it was ready, if any. */
+  termForm: AddTermFormRequest | null;
 }

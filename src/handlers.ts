@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import * as yaml from 'js-yaml';
 import type { MessageServer } from './protocol/messageServer';
 import type { PanelManager } from './views/panelManager';
+import type { TermFormRequests } from './views/termFormRequests';
 import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark, FileReferences, Term } from './content/model';
 import {
   fqnJoin, isExternalTarget, KEBAB_CASE, KB_ENTITY_TYPES as LABELLED_ENTITY_TYPES, LABEL_TYPES, labelCases,
@@ -15,7 +16,7 @@ import {
 } from '@youproof.org/display-templates';
 import { contentFileText, termsYaml } from './content/writer';
 import { readTerms } from './content/terms';
-import { termCanonical } from './protocol/termWords';
+import { referencedTermsMessage, termCanonical, type ReferencedTerm } from './protocol/termWords';
 import {
   describeSavedReferenceProblems, numberReferences, referenceFileKind, referencesSectionFor,
 } from './content/references';
@@ -50,6 +51,9 @@ import type {
   GetReferenceChoicesResponse,
   GetTermPopupDataRequest,
   GetTermPopupDataResponse,
+  PanelReadyRequest,
+  PanelReadyResponse,
+  RequestTermFormRequest,
   ReferenceChoices,
   GetContentTreeResponse,
   GetContentObjectResponse,
@@ -79,6 +83,8 @@ export interface HandlerContext {
   getRulesets: () => LocaleRulesets;
   /** What rendering a reference needs, or why references can't be rendered now. */
   getReferenceResolution: () => ReferenceResolution | string;
+  /** The "add this form" requests the host holds for panels that aren't ready yet. */
+  termForms: TermFormRequests;
 }
 
 // ─── Handler registration ─────────────────────────────────────────────────────
@@ -86,7 +92,7 @@ export interface HandlerContext {
 export function registerHandlers(ctx: HandlerContext): void {
   const { server, panelManager, getContent, getServices, reloadServices, getSelectedId, setSelectedId,
           resetContentCache, contentChanged, getActiveLocale, setActiveLocale, getDisplayTemplates,
-          getRulesets, getReferenceResolution } = ctx;
+          getRulesets, getReferenceResolution, termForms } = ctx;
   let pendingTargetSelection: { selectorId: string; allowedTypes: string[] } | null = null;
   let cachedChoices: { resolution: ReferenceResolution; choices: ReferenceChoices } | null = null;
 
@@ -159,14 +165,14 @@ export function registerHandlers(ctx: HandlerContext): void {
     return { contentObject: contentObject as unknown as GetContentObjectResponse['contentObject'], targetObjects };
   });
 
-  server.onRequest('selectContentObject', async (params) => {
-    const p = params as SelectContentObjectRequest;
+  /** Open or reveal the panel of the file-backed entity that holds `id`, and select `id`. */
+  const openPanelFor = async (id: string, openedFrom?: string, permanent?: boolean): Promise<void> => {
     const content = getContent();
 
-    let entityId = p.id;
-    if (!content.idToFilePath.has(p.id)) {
-      const parentId = findFileBacked(p.id, content);
-      if (!parentId) throw new Error(`Cannot find file-backed parent for: ${p.id}`);
+    let entityId = id;
+    if (!content.idToFilePath.has(id)) {
+      const parentId = findFileBacked(id, content);
+      if (!parentId) throw new Error(`Cannot find file-backed parent for: ${id}`);
       entityId = parentId;
     }
 
@@ -175,15 +181,33 @@ export function registerHandlers(ctx: HandlerContext): void {
     const name  = typeof obj?.['name']  === 'string' ? obj['name']  as string : entityId;
     const title = typeof obj?.['title'] === 'string' ? obj['title'] as string : undefined;
     const type  = typeof obj?.['type']  === 'string' ? obj['type']  as string : '';
-    if (p.openedFrom && p.openedFrom !== entityId) await panelManager.promote(p.openedFrom);
+    if (openedFrom && openedFrom !== entityId) await panelManager.promote(openedFrom);
     panelManager.open(entityId, title ?? name, filePath, type);
-    if (p.permanent) panelManager.promote(entityId);
+    if (permanent) panelManager.promote(entityId);
 
-    if (p.id !== getSelectedId()) {
-      setSelectedId(p.id);
-      server.notify('contentObjectSelected', { id: p.id });
+    if (id !== getSelectedId()) {
+      setSelectedId(id);
+      server.notify('contentObjectSelected', { id });
     }
+  };
+
+  server.onRequest('selectContentObject', async (params) => {
+    const p = params as SelectContentObjectRequest;
+    await openPanelFor(p.id, p.openedFrom, p.permanent);
     return {};
+  });
+
+  server.onRequest('requestTermForm', async (params) => {
+    const { openedFrom, ...request } = params as RequestTermFormRequest;
+    if (!getContent().idToFilePath.has(request.ownerId)) throw new Error(`No file for: ${request.ownerId}`);
+    await openPanelFor(request.ownerId, openedFrom);
+    termForms.request(request);
+    return {};
+  });
+
+  server.onRequest('panelReady', async (params): Promise<PanelReadyResponse> => {
+    const p = params as PanelReadyRequest;
+    return { termForm: termForms.panelReady(p.id) };
   });
 
   server.onRequest('saveContentObject', async (params) => {
@@ -191,6 +215,7 @@ export function registerHandlers(ctx: HandlerContext): void {
     const content  = getContent();
     const filePath = content.idToFilePath.get(p.id);
     if (!filePath) throw new Error(`No file for: ${p.id}`);
+    if ('terms' in p && Array.isArray(p.terms)) assertReferencedTermsKept(content, p.id, p.terms as ContentTerm[]);
 
     const oldSelectedId = getSelectedId();
     let oldSelectedParentId: string | null = null;
@@ -414,7 +439,11 @@ export function registerHandlers(ctx: HandlerContext): void {
     const obj = content.idToObject.get(p.id) as Record<string, unknown> | undefined;
     if (!obj) throw new Error(`Object not found: ${p.id}`);
     const locale = String(obj['locale'] ?? getActiveLocale());
-    return { cases: declaredCases(getServices().labelRegistry, locale), references: countTermReferences(content, p.id) };
+    const contentRoot = resolveContentRoot(ctx.context);
+    return {
+      cases: declaredCases(getServices().labelRegistry, locale),
+      references: countTermReferences(content, p.id, (file) => path.relative(contentRoot, file)),
+    };
   });
 
   server.onRequest('openExternalUrl', async (params) => {
@@ -879,6 +908,29 @@ function assertTermsAreSound(obj: WireBlock, type: string): void {
   if (errors.length > 0) {
     throw new Error(`The terms can't be saved as they are, since the site build would reject them: ${errors.join('; ')}`);
   }
+}
+
+/**
+ * Refuse a save that leaves out a term other files reference, which would leave
+ * those references with nothing to point at. The panel blocks every way of
+ * deleting such a term's token; this is the backstop, run before the model or the
+ * file is touched. A term counts as kept while one of the saved terms has its id
+ * or its key, since a reference finds the term by its key.
+ */
+function assertReferencedTermsKept(content: LoadedContent, id: string, incoming: readonly ContentTerm[]): void {
+  const obj = content.idToObject.get(id) as { terms?: Term[] } | undefined;
+  const modelTerms = Array.isArray(obj?.terms) ? obj.terms : [];
+  const kept = (term: Term) => incoming.some((t) => t.id === term.id || t.name === term.name);
+  const removed = modelTerms.filter((term) => !kept(term));
+  if (removed.length === 0) return;
+  const counts = countTermReferences(content, id);
+  const referenced: ReferencedTerm[] = removed.flatMap((term) => {
+    const count = counts[term.id];
+    return count && count.otherFiles > 0
+      ? [{ word: termCanonical(term) || term.name, references: count.otherFiles, files: count.fromOtherFiles.length }]
+      : [];
+  });
+  if (referenced.length > 0) throw new Error(referencedTermsMessage(referenced));
 }
 
 function blockToYaml(

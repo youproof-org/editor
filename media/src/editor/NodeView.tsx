@@ -9,6 +9,7 @@ import TargetSelectionProvider from './TargetSelectionProvider';
 import LabelEditingProvider from './LabelEditingProvider';
 import ReferencePopupProvider from './ReferencePopupProvider';
 import TermPopupProvider from './TermPopupProvider';
+import TermFormProvider from './TermFormProvider';
 import EntityHeader from './EntityHeader';
 import { hasClaimBlock } from './labelPickerState';
 import EntityBody from './EntityBody';
@@ -48,8 +49,9 @@ export default function NodeView({ nodeId }: Props) {
     <LabelEditingProvider setDraft={setDraft} markDirty={markDirty}>
     <TargetSelectionProvider nodeId={nodeId} setDraft={setDraft} setTargetObjects={setTargetObjects} markDirty={markDirty} targetObjects={targetObjects}>
     <BlockOpsProvider draft={draft} setDraft={setDraft} markDirty={markDirty}>
-    <ReferencePopupProvider nodeId={nodeId}>
     <TermPopupProvider nodeId={nodeId} draftRef={draftRef} holdsTerms={'terms' in draft} loadedTermIds={loadedTermIds}>
+    <TermFormProvider nodeId={nodeId}>
+    <ReferencePopupProvider nodeId={nodeId}>
       <div className="node-view">
         <div className="node-view-content">
           <EntityHeader
@@ -70,8 +72,9 @@ export default function NodeView({ nodeId }: Props) {
           </div>
         </div>
       </div>
-    </TermPopupProvider>
     </ReferencePopupProvider>
+    </TermFormProvider>
+    </TermPopupProvider>
     </BlockOpsProvider>
     </TargetSelectionProvider>
     </LabelEditingProvider>

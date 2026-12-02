@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { MessageServer } from './protocol/messageServer';
 import { SidebarProvider } from './views/sidebarProvider';
 import { PanelManager } from './views/panelManager';
+import { TermFormRequests } from './views/termFormRequests';
 import { loadContent } from './content/loader';
 import { labelCases } from '@youproof.org/content-model';
 import { setLocales } from './content/locales';
@@ -193,6 +194,8 @@ export function activate(context: vscode.ExtensionContext): void {
       server.notify('contentObjectSelected', { id: nodeId });
     }
   }, (id) => getContent().idToObject.has(id));
+  const termForms = new TermFormRequests((ownerId, request) => panelManager.notifyPanel(ownerId, 'termFormRequested', request));
+  panelManager.onPanelClosed((nodeId) => termForms.panelClosed(nodeId));
 
   registerHandlers({
     server,
@@ -227,6 +230,7 @@ export function activate(context: vscode.ExtensionContext): void {
     getDisplayTemplates: () => getDisplayTemplates().collection,
     getRulesets: () => getRulesets().rulesets,
     getReferenceResolution,
+    termForms,
   });
 
   context.subscriptions.push(

@@ -25,7 +25,7 @@ All messages are plain JSON objects with a `kind` discriminator.
 
 - Requests are **serialised** on the server side: the `MessageServer` maintains a queue and processes one request at a time (a new request is only started after the previous handler resolves/rejects). This prevents concurrent mutation of the in-memory content cache.
 - Each editor panel webview has its own `vscode.Webview` instance registered with `MessageServer.registerWebview()`. The sidebar webview is registered separately by `SidebarProvider`.
-- Notifications sent via `MessageServer.notify()` are broadcast to **all** currently registered webviews.
+- Notifications sent via `MessageServer.notify()` are broadcast to **all** currently registered webviews. `PanelManager.notifyPanel()` sends one to a single editor panel, which `termFormRequested` uses.
 - The client (`MessageClient`) generates monotonically increasing numeric IDs per webview instance; IDs are not globally unique across webviews.
 
 ### Implementation files
@@ -34,6 +34,7 @@ All messages are plain JSON objects with a `kind` discriminator.
 |---|---|
 | `extension/src/protocol/types.ts` | Shared TypeScript interfaces for the three message shapes |
 | `extension/src/protocol/messageServer.ts` | Extension-host side: registers webviews, dispatches requests, sends notifications |
+| `extension/src/views/termFormRequests.ts` | Extension-host side: holds "Add this form" requests until the owner's panel is ready |
 | `extension/media/src/shared/messageClient.ts` | Webview side: sends requests, resolves pending promises, routes notifications |
 | `extension/media/src/shared/clientContext.ts` | React context that exposes `MessageClient` to components via `useClient()` |
 
@@ -274,7 +275,7 @@ interface SaveChapterParams {
 **Result:** `{}`
 
 The extension host:
-1. Looks up the YAML file path from `content.idToFilePath.get(id)`.
+1. Looks up the YAML file path from `content.idToFilePath.get(id)`. Refuses the save, before anything in the model or on disk changes, when it leaves out a term of the file that other files' references name: a term none of the sent `terms` has the id or the key of. The error names each such term's default word with the counts `getTermPopupData` gives, in the shape the panel's tooltip uses.
 2. Reads the existing YAML from disk and merges the wire blocks back using `blockToYaml` / `mergeBlocks` (which preserves `embed` blocks verbatim from the original YAML, since their target references are runtime-generated IDs that cannot be reconstructed from the wire format).
 3. Writes the `references` list from the tokens the text holds, in the order the site reads the text fields (`fileReferenceTexts`), one item per token, and rewrites each token as its index, `[0]` to `[N-1]`. A list that comes out as the file had it is written back byte for byte; any other is written one flow-style item per line. Then it writes the YAML back to disk with `lineWidth: 120`, unless the result holds the same data as the file on disk: then the file keeps its bytes, so a save that changes nothing doesn't rewrap a string folded at another width. Before it sends the save, the panel writes each term token back as `[[term-key]]` and sends as `terms` the terms of the tokens in reading order, then the terms no token holds; it refuses the save itself when two tokens have one key or one is damaged. The `terms` map is written from the terms the panel sent, each as `slug`, `display`, `default` and `variants`, and each variant as `canonical`, `synonym` and `cases`, with `synonym` and `cases` only when the variant has them. A term without a canonical form, or one the site build's term reader (`readTermMap`) would reject, is refused before anything is written. A file that still has a `references` dictionary or a `labels` block is refused before anything is written, and so is a token the site wouldn't read as a reference: one in a field it reads no references from, inside `$...$` or `^...^`, a damaged one, or an index typed as text.
 4. Reads the written references back with the site build's reader, against the loaded locale's display templates, and shows what the build would reject.
@@ -385,14 +386,14 @@ interface TermVariantChoice {
 
 The host builds it in `src/content/referenceChoices.ts` from the numbering, the loaded locale's display templates and the label registry, and keeps it until one of them changes, so it is built again after a save, a reload or a change to the collection, which are the times `referenceDisplaysChanged` fires. A target's `path` is the key the editor's numbering and the site's graph use: a proof under its theorem, a remark under the entity that lists it, a chapter under its book, a section under its chapter, a claim or a term under its entity. A remark that nothing lists has no path the grammar accepts, and a claim inside a subsection or a details block is not numbered by the site, so neither is offered. `uses` on a template and on a variant count the files' `references` lists as they were loaded or last saved. When the label registry couldn't be read, the result is `{ templates: [], targets: [], error }` with the same message `resolveReferenceTokens` gives.
 
-The popup searches a term by its variants' words, the most used first, and a hit picks the term and the variant. It then lists the term templates rendered for that variant, those it renders first, most used first, and preselects `term-label`. A template whose `labelCases` the variant doesn't all define is listed disabled with "Add this form", which closes the popup, opens the term's defining entity when it isn't the panel's own (`selectContentObject` with the term's id), and passes `{ termId, termPath, ownerId, variant, caseKey }` to the panel's `TermFormContext` (`media/src/editor/contexts/TermFormContext.tsx`). The item it inserts is `{ display, variant, target }`, with `variant` left out for the default.
+The popup searches a term by its variants' words, the most used first, and a hit picks the term and the variant. It then lists the term templates rendered for that variant, those it renders first, most used first, and preselects `term-label`. A template whose `labelCases` the variant doesn't all define is listed disabled with "Add this form", which closes the popup and passes an `AddTermFormRequest`, `{ termId, termPath, ownerId, variant, caseKey }`, to the panel's `TermFormContext` (`media/src/editor/TermFormProvider.tsx`). When `ownerId`, the term's defining entity, is the panel's own, the panel opens its term popup on the term's token in whichever of its fields holds it, in edit mode, with the variant opened and a new row for the case, its base field focused. Otherwise it sends `requestTermForm`, and the owner's panel opens its term popup the same way once it has the request. The form is saved with the owner's normal save; the editor never writes the other file itself. The item it inserts is `{ display, variant, target }`, with `variant` left out for the default.
 
 ---
 
 ### `getTermPopupData`
 
 **Direction:** editor panel → extension host  
-**Caller:** `TermPopupProvider.tsx` (editor panels), each time the panel's term popup opens  
+**Caller:** `TermPopupProvider.tsx` (editor panels), each time the panel's term popup opens, and to keep the counts its fields check a deletion against: when the panel loads, and on every `contentObjectUpdated` and `referenceDisplaysChanged` notification  
 **Params:** `{ id: string }`: the panel's content object  
 **Result:** `GetTermPopupDataResponse`
 
@@ -406,12 +407,47 @@ interface TermReferenceCount {
   total:      number;                   // items in the loaded `references` lists that target the term
   otherFiles: number;                   // those in files other than the term's own
   variants:   Record<string, number>;   // by variant key; an item without `variant` counts for the default
+  fromOtherFiles: { file: string; references: number }[];   // the other files, by path under the content root, in load order
 }
 ```
 
-The host counts the files' `references` lists as they were loaded or last saved (`src/content/termReferences.ts`), each item once per term it targets. The popup offers the case keys for a variant's cases, blocks removing a variant that references use and deleting a term that another file references, and shows the counts.
+The host counts the files' `references` lists as they were loaded or last saved (`src/content/termReferences.ts`), each item once per term it targets. A save of any file updates what its list was last saved as, so the counts follow every save, and a reload counts afresh. The popup offers the case keys for a variant's cases, blocks removing a variant that references use and deleting a term that another file references, and shows the counts and the other files that hold them.
+
+**Deleting a term other files reference.** The panel keeps the last counts it was sent, and each text field refuses, whole, any change by the author that would leave no token of such a term (`media/src/editor/termDeletionGuard.ts`): Backspace or Delete next to the token, deleting or typing over a selection that holds it, cut, and undo or redo, which skip CodeMirror's transaction filters and are checked in their commands. A term only its own file references, or none does, deletes as before, and so does a term inserted since the last save, which nothing references yet. A refused change leaves the text as it was, the token flashes, and an error tooltip at the token says how often the term is referenced from how many other files, with a Show references button that opens the term popup on the token; the next key or click closes it. Deleting a block that holds such a term (`BlockView.tsx`) is refused the same way, with the message at the block naming each term. The save backs this up: see `saveContentObject`.
 
 The popup (`media/src/editor/TermPopup.tsx`) opens with a second `[` typed while the reference popup is open with an empty search box, in a text field of a definition, theorem, proof or remark; elsewhere the second `[` does nothing, and inside `$...$` no bracket opens a popup. It also opens on a click on a term token, with F2 on the token next to the caret, with Enter on a selected token, and when the sidebar selects the term. It inserts nothing until the author confirms, and Escape changes nothing. It holds the term's key, display and slug, the display following the default variant's word in brackets and the slug following the slug that word makes, each while it is empty or still the one the word gives, and its variants, one line each with the word, the key made from it, a "listed in the glossary" switch, the default marker, the number of cases and the number of references that name it. Opening a variant shows its cases, each a case key, a base and a suffix. It is placed like the reference popup (`hooks/useReferencePopupPlacement.ts`).
+
+---
+
+### `requestTermForm`
+
+**Direction:** editor panel → extension host  
+**Caller:** `TermFormProvider.tsx`, for the reference popup's "Add this form" on a term another entity defines  
+**Params:** `RequestTermFormRequest`: an `AddTermFormRequest` and `openedFrom`, the asking panel  
+**Result:** `{}`
+
+```typescript
+interface AddTermFormRequest {
+  termId:   string;   // the term's model id, which its token holds
+  termPath: string;
+  ownerId:  string;   // the file-backed entity that defines the term
+  variant:  string;   // the variant key
+  caseKey:  string;   // the case to add
+}
+```
+
+Webviews can't reach each other, so the host carries the request. It opens or reveals the owner's panel as `selectContentObject` does, promoting `openedFrom` out of preview so it stays open beside it, and selects the owner. Then it hands the request to `TermFormRequests` (`src/views/termFormRequests.ts`): a panel that has said it is ready (`panelReady`) gets it at once in a `termFormRequested` notification; for any other the host holds it, the latest one per panel, until that panel says it is ready, and drops it when the panel closes first. A request is delivered once.
+
+---
+
+### `panelReady`
+
+**Direction:** editor panel → extension host  
+**Caller:** `TermFormProvider.tsx`, once, when the panel has loaded its content object and its text fields are on the page  
+**Params:** `{ id: string }`: the panel's content object  
+**Result:** `{ termForm: AddTermFormRequest | null }`: the request the host held for the panel, which the panel opens its term popup for, or null
+
+Until a panel sends it, `requestTermForm` holds the panel's requests; from then on it delivers them at once. The host forgets that a panel is ready when it closes.
 
 ---
 
@@ -468,7 +504,7 @@ interface ContentTargetObject {
 
 ## Notifications
 
-Notifications flow from the extension host to all registered webviews. The client subscribes with `client.onNotification(method, handler)`.
+Notifications flow from the extension host to all registered webviews, except `termFormRequested`, which goes to one panel. The client subscribes with `client.onNotification(method, handler)`.
 
 ---
 
@@ -512,7 +548,18 @@ Notifications flow from the extension host to all registered webviews. The clien
 **Direction:** extension host → all webviews (broadcast via `MessageServer.notify()`)  
 **Trigger:** `saveContentObject`, after the save  
 **Params:** `{ id: string }`: the saved object  
-**Subscribers:** `App.tsx` (sidebar), which asks for the tree again with `getContentTree`
+**Subscribers:**
+- `App.tsx` (sidebar), which asks for the tree again with `getContentTree`
+- `TermPopupProvider.tsx` (editor panels), which asks for its terms' reference counts again with `getTermPopupData`
+
+---
+
+### `termFormRequested`
+
+**Direction:** extension host → one editor panel (`PanelManager.notifyPanel()`, not a broadcast)  
+**Trigger:** `requestTermForm`, when the owner's panel has already sent `panelReady`  
+**Params:** `AddTermFormRequest`  
+**Subscriber:** `TermFormProvider.tsx`, which opens the panel's term popup on the term's token at the variant, with a new row for the case
 
 ---
 
@@ -526,7 +573,7 @@ Notifications flow from the extension host to all registered webviews. The clien
 - the content cache is reset, as `reloadModel` does
 
 **Params:** `{}`  
-**Subscribers:** `NodeView.tsx` (editor panels), which asks for every display its panel holds again with `resolveReferenceTokens`. A token keeps its old display until the new one arrives.
+**Subscribers:** `NodeView.tsx` (editor panels), which asks for every display its panel holds again with `resolveReferenceTokens`. A token keeps its old display until the new one arrives. `TermPopupProvider.tsx` asks for its terms' reference counts again with `getTermPopupData`.
 
 ---
 
@@ -641,6 +688,23 @@ VS Code              Extension host          Sidebar         Editor panels
   |                       | selectedId = nodeId|                   |
   |                       |--- contentObjectSelected({id}) --------------->| (broadcast)
   |                       |    (sidebar + panels update selectedId directly)
+```
+
+### Add this form on a term of another file
+
+```
+Asking panel           Extension host                 Owner's panel
+  |                         |                              |
+  |-- requestTermForm(req)->|                              |
+  |                         | open owner's panel           |
+  |                         | owner not ready: hold req    |
+  |<-- {} ------------------|                              |
+  |                         |<-- getContentObject ---------| (on mount)
+  |                         |<-- panelReady({id}) ---------| (fields on the page)
+  |                         |--- { termForm: req } ------->| term popup opens at the variant and case
+  |                         |                              |
+  | (owner already ready)   |                              |
+  |-- requestTermForm(req)->|--- termFormRequested(req) -->| (that panel only)
 ```
 
 ### Reload model (dirty panels present)

@@ -228,6 +228,9 @@ test('the term popup counts the loaded references that name each term and varian
   const counts = countTermReferences(content, id)
   assert.deepEqual(counts[obj.terms[0].id], {
     total: 3, otherFiles: 2, variants: { kongruencia: 2, 'egesz-szamok-kozotti-kongruencia': 1 },
+    fromOtherFiles: [{ file: path.join(root, 'knowledge-base/proba/theorems/tetel.yaml'), references: 2 }],
   })
+  const named = countTermReferences(content, id, (file) => path.relative(root, file))
+  assert.deepEqual(named[obj.terms[0].id].fromOtherFiles, [{ file: path.join('knowledge-base', 'proba', 'theorems', 'tetel.yaml'), references: 2 }])
   assert.deepEqual(countTermReferences(content, node(content, root, PROOF).id), {}, 'a proof without terms has none to count')
 })

@@ -17,3 +17,5 @@ export * from '../media/src/editor/termTokens';
 export * from '../media/src/editor/termDraft';
 export * from '../media/src/editor/termPopupState';
 export * from '../media/src/editor/termPopupModel';
+export * from '../media/src/editor/termDeletionGuard';
+export { referencedTermsMessage } from '../src/protocol/termWords';

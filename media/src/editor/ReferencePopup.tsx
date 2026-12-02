@@ -339,9 +339,8 @@ export default function ReferencePopup({ request, panelId, choices, choicesError
   });
   const addForm = (caseKey: string) => {
     if (!term?.variant) return;
-    const { request: formRequest, openOwnerFirst } = addTermFormRequest(term.choice, term.variant.key, caseKey, panelId);
+    const { request: formRequest } = addTermFormRequest(term.choice, term.variant.key, caseKey, panelId);
     cancel();
-    if (openOwnerFirst) selection.onOpenTarget(term.choice.id, 'term');
     termForms?.addTermForm(formRequest);
   };
   const switchMode = (mode: 'template' | 'text') => setDraft((d) => {

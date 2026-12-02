@@ -134,3 +134,13 @@ export function draftTerms(draft: ContentObjectData | null): ContentTerm[] {
   const names = new Set(held.map((term) => term.name));
   return [...held, ...draft.terms.filter((term) => !names.has(term.name))];
 }
+
+/** The terms the tokens anywhere in `value` hold, such as a block and the blocks inside it. */
+export function termsIn(value: unknown): ContentTerm[] {
+  const held: ContentTerm[] = [];
+  mapAllStrings(value, (text) => {
+    for (const token of findTermTokens(text)) if (token.term) held.push(token.term);
+    return text;
+  });
+  return held;
+}
