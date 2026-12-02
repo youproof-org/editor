@@ -1,20 +1,37 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { isDeepStrictEqual } from 'util';
 import * as vscode from 'vscode';
 import * as yaml from 'js-yaml';
 import type { MessageServer } from './protocol/messageServer';
 import type { PanelManager } from './views/panelManager';
-import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark } from './content/model';
-import { buildFqn, isExternalTarget, IDENTIFIER_RE, type FqnKind, type FqnStep } from './content/fqn';
-import { normalizeStrings } from './content/normalize';
+import type { TermFormRequests } from './views/termFormRequests';
+import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark, FileReferences, Term } from './content/model';
+import {
+  fqnJoin, isExternalTarget, KEBAB_CASE, KB_ENTITY_TYPES as LABELLED_ENTITY_TYPES, LABEL_TYPES, labelCases,
+  type LabelRegistry, type LabelTypeName, type FqnStep, type RefTargetKind,
+} from '@youproof.org/content-model';
+import {
+  fileReferenceTexts, readReferences, type DisplayTemplateCollection, type LocaleRulesets,
+} from '@youproof.org/display-templates';
+import { contentFileText, termsYaml } from './content/writer';
+import { readTerms } from './content/terms';
+import { referencedTermsMessage, termCanonical, type ReferencedTerm } from './protocol/termWords';
+import {
+  describeSavedReferenceProblems, numberReferences, referenceFileKind, referencesSectionFor,
+} from './content/references';
+import type { ReferenceResolution } from './content/numbering';
+import { resolveReferenceTokens } from './content/referenceDisplays';
+import { resolveSelfReference } from './content/selfReference';
+import { buildReferenceChoices } from './content/referenceChoices';
+import { countTermReferences } from './content/termReferences';
 import { getLocales } from './content/locales';
 import { resolveServicesRoot, ServicesDataError, type ServicesData } from './content/servicesData';
 import type {
   ContentTreeItem,
   ContentTargetObject,
   ContentTerm,
-  ContentReference,
-  KbEntityType,
+  EntityTypeLabels,
   GetContentObjectRequest,
   SelectContentObjectRequest,
   SaveContentObjectRequest,
@@ -25,12 +42,19 @@ import type {
   BeginSelectTargetRequest,
   EndSelectTargetRequest,
   OpenExternalUrlRequest,
-  GetReferenceDisplaySuggestionsRequest,
-  GetReferenceDisplaySuggestionsResponse,
   GetSelfReferenceDisplaySuggestionsResponse,
-  GetReferenceSuggestionsRequest,
-  GetReferenceSuggestionsResponse,
-  RefSuggestion,
+  ResolveSelfReferenceRequest,
+  ResolveSelfReferenceResponse,
+  ResolveReferenceTokensRequest,
+  ResolveReferenceTokensResponse,
+  GetReferenceChoicesRequest,
+  GetReferenceChoicesResponse,
+  GetTermPopupDataRequest,
+  GetTermPopupDataResponse,
+  PanelReadyRequest,
+  PanelReadyResponse,
+  RequestTermFormRequest,
+  ReferenceChoices,
   GetContentTreeResponse,
   GetContentObjectResponse,
   ReloadModelResponse,
@@ -49,16 +73,41 @@ export interface HandlerContext {
   getSelectedId:     () => string | null;
   setSelectedId:     (id: string | null) => void;
   resetContentCache: () => void;
+  /** The model was edited in place, as a save does. */
+  contentChanged:    () => void;
   getActiveLocale:   () => string;
   setActiveLocale:   (locale: string) => void;
+  /** The loaded locale's display templates, which a save checks the file's references against. */
+  getDisplayTemplates: () => DisplayTemplateCollection;
+  /** The loaded locale's rulesets, which a figure's self-reference display applies. */
+  getRulesets: () => LocaleRulesets;
+  /** What rendering a reference needs, or why references can't be rendered now. */
+  getReferenceResolution: () => ReferenceResolution | string;
+  /** The "add this form" requests the host holds for panels that aren't ready yet. */
+  termForms: TermFormRequests;
 }
 
 // ─── Handler registration ─────────────────────────────────────────────────────
 
 export function registerHandlers(ctx: HandlerContext): void {
   const { server, panelManager, getContent, getServices, reloadServices, getSelectedId, setSelectedId,
-          resetContentCache, getActiveLocale, setActiveLocale } = ctx;
+          resetContentCache, contentChanged, getActiveLocale, setActiveLocale, getDisplayTemplates,
+          getRulesets, getReferenceResolution, termForms } = ctx;
   let pendingTargetSelection: { selectorId: string; allowedTypes: string[] } | null = null;
+  let cachedChoices: { resolution: ReferenceResolution; choices: ReferenceChoices } | null = null;
+
+  const referenceChoices = (): ReferenceChoices | string => {
+    const resolution = getReferenceResolution();
+    if (typeof resolution === 'string') return resolution;
+    const cached = cachedChoices?.resolution;
+    if (cachedChoices && cached && cached.numbering === resolution.numbering && cached.templates === resolution.templates &&
+        cached.registry === resolution.registry) {
+      return cachedChoices.choices;
+    }
+    const choices = buildReferenceChoices(getContent(), resolution);
+    cachedChoices = { resolution, choices };
+    return choices;
+  };
 
   server.onRequest('getContentTree', async (): Promise<GetContentTreeResponse> => {
     return {
@@ -76,9 +125,10 @@ export function registerHandlers(ctx: HandlerContext): void {
     if (!obj) throw new Error(`Object not found: ${p.id}`);
 
     const type  = obj['type'] as string;
-    const base  = { id: p.id, name: obj['name'] as string, title: obj['title'] as string | undefined };
-    const rawRefs = Array.isArray(obj['references']) ? obj['references'] as unknown[] : [];
-    const refs    = serializeRefs(rawRefs);
+    const base  = {
+      id: p.id, name: obj['name'] as string, title: obj['title'] as string | undefined,
+      ...((obj['references'] as FileReferences | undefined)?.isDictionary ? { hasReferencesDictionary: true } : {}),
+    };
     const terms   = serializeTerms(Array.isArray(obj['terms']) ? obj['terms'] as unknown[] : []);
     const ns      = obj['namespacePath'] as string;
     const allBlocks: unknown[] = type === 'chapter'
@@ -89,7 +139,7 @@ export function registerHandlers(ctx: HandlerContext): void {
           ...(Array.isArray(obj['epilogue'])            ? obj['epilogue']            as unknown[] : []),
         ]
       : (Array.isArray(obj['body']) ? obj['body'] as unknown[] : []);
-    const targetObjects = buildTargetObjects(rawRefs, allBlocks, content);
+    const targetObjects = buildTargetObjects(allBlocks, content);
     const selectedId = getSelectedId();
 
     const labelFields = KB_ENTITY_TYPES.includes(type)
@@ -97,19 +147,17 @@ export function registerHandlers(ctx: HandlerContext): void {
       : {};
 
     let contentObject;
-    if (type === 'definition' || type === 'theorem' || type === 'remark') {
-      contentObject = { ...base, ...labelFields, type, namespacePath: ns, terms, references: refs, body: serializeBlocks(obj['body'] as unknown[]), selectedId };
-    } else if (type === 'proof') {
-      contentObject = { ...base, ...labelFields, type, namespacePath: ns, references: refs, body: serializeBlocks(obj['body'] as unknown[]), selectedId };
+    if (type === 'definition' || type === 'theorem' || type === 'proof' || type === 'remark') {
+      contentObject = { ...base, ...labelFields, type, namespacePath: ns, terms, body: serializeBlocks(obj['body'] as unknown[]), selectedId };
     } else if (type === 'chapter') {
-      contentObject = { ...base, type, references: refs,
+      contentObject = { ...base, type,
         abstract:            serializeBlocks(obj['abstract']            as unknown[]),
         prerequisiteWarning: serializeBlocks(obj['prerequisiteWarning'] as unknown[]),
         prologue:            serializeBlocks(obj['prologue']            as unknown[]),
         epilogue:            serializeBlocks(obj['epilogue']            as unknown[]),
         selectedId };
     } else if (type === 'section') {
-      contentObject = { ...base, type, references: refs, body: serializeBlocks(obj['body'] as unknown[]), selectedId };
+      contentObject = { ...base, type, body: serializeBlocks(obj['body'] as unknown[]), selectedId };
     } else {
       throw new Error(`Unsupported type for getContentObject: ${type}`);
     }
@@ -117,14 +165,14 @@ export function registerHandlers(ctx: HandlerContext): void {
     return { contentObject: contentObject as unknown as GetContentObjectResponse['contentObject'], targetObjects };
   });
 
-  server.onRequest('selectContentObject', async (params) => {
-    const p = params as SelectContentObjectRequest;
+  /** Open or reveal the panel of the file-backed entity that holds `id`, and select `id`. */
+  const openPanelFor = async (id: string, openedFrom?: string, permanent?: boolean): Promise<void> => {
     const content = getContent();
 
-    let entityId = p.id;
-    if (!content.idToFilePath.has(p.id)) {
-      const parentId = findFileBacked(p.id, content);
-      if (!parentId) throw new Error(`Cannot find file-backed parent for: ${p.id}`);
+    let entityId = id;
+    if (!content.idToFilePath.has(id)) {
+      const parentId = findFileBacked(id, content);
+      if (!parentId) throw new Error(`Cannot find file-backed parent for: ${id}`);
       entityId = parentId;
     }
 
@@ -133,14 +181,33 @@ export function registerHandlers(ctx: HandlerContext): void {
     const name  = typeof obj?.['name']  === 'string' ? obj['name']  as string : entityId;
     const title = typeof obj?.['title'] === 'string' ? obj['title'] as string : undefined;
     const type  = typeof obj?.['type']  === 'string' ? obj['type']  as string : '';
+    if (openedFrom && openedFrom !== entityId) await panelManager.promote(openedFrom);
     panelManager.open(entityId, title ?? name, filePath, type);
-    if (p.permanent) panelManager.promote(entityId);
+    if (permanent) panelManager.promote(entityId);
 
-    if (p.id !== getSelectedId()) {
-      setSelectedId(p.id);
-      server.notify('contentObjectSelected', { id: p.id });
+    if (id !== getSelectedId()) {
+      setSelectedId(id);
+      server.notify('contentObjectSelected', { id });
     }
+  };
+
+  server.onRequest('selectContentObject', async (params) => {
+    const p = params as SelectContentObjectRequest;
+    await openPanelFor(p.id, p.openedFrom, p.permanent);
     return {};
+  });
+
+  server.onRequest('requestTermForm', async (params) => {
+    const { openedFrom, ...request } = params as RequestTermFormRequest;
+    if (!getContent().idToFilePath.has(request.ownerId)) throw new Error(`No file for: ${request.ownerId}`);
+    await openPanelFor(request.ownerId, openedFrom);
+    termForms.request(request);
+    return {};
+  });
+
+  server.onRequest('panelReady', async (params): Promise<PanelReadyResponse> => {
+    const p = params as PanelReadyRequest;
+    return { termForm: termForms.panelReady(p.id) };
   });
 
   server.onRequest('saveContentObject', async (params) => {
@@ -148,6 +215,7 @@ export function registerHandlers(ctx: HandlerContext): void {
     const content  = getContent();
     const filePath = content.idToFilePath.get(p.id);
     if (!filePath) throw new Error(`No file for: ${p.id}`);
+    if ('terms' in p && Array.isArray(p.terms)) assertReferencedTermsKept(content, p.id, p.terms as ContentTerm[]);
 
     const oldSelectedId = getSelectedId();
     let oldSelectedParentId: string | null = null;
@@ -184,17 +252,22 @@ export function registerHandlers(ctx: HandlerContext): void {
     }
     if ('terms' in p && Array.isArray(p.terms))
       updateModelTerms(obj, p.terms as ContentTerm[], content.idToObject);
-    if ('references' in p && Array.isArray(p.references))
-      updateModelRefs(obj, p.references as ContentReference[], content.idToObject);
 
     if (KB_ENTITY_TYPES.includes(p.entityType)) {
       const { label } = p as { label?: string };
       if (label) obj['label'] = label;
       else delete obj['label'];
     }
+    if (CLAIM_BEARING_TYPES.includes(p.entityType)) {
+      const { claimLabel } = p as { claimLabel?: string };
+      if (claimLabel) obj['claimLabel'] = claimLabel;
+      else delete obj['claimLabel'];
+    }
 
-    saveFromModel(p.id, content);
+    const problems = saveFromModel(p.id, content, getDisplayTemplates());
     panelManager.setDirty(p.id, false);
+    reportSavedReferenceProblems(filePath, problems);
+    contentChanged();
 
     if (oldSelectedId && !content.idToObject.has(oldSelectedId)) {
       setSelectedId(oldSelectedParentId ?? p.id);
@@ -219,7 +292,9 @@ export function registerHandlers(ctx: HandlerContext): void {
       return {};
     }
 
-    for (const id of p.ids) saveFromModel(id, content);
+    for (const id of p.ids) {
+      reportSavedReferenceProblems(content.idToFilePath.get(id) ?? id, saveFromModel(id, content, getDisplayTemplates()));
+    }
     return {};
   });
 
@@ -317,77 +392,6 @@ export function registerHandlers(ctx: HandlerContext): void {
     return {};
   });
 
-  server.onRequest('getReferenceDisplaySuggestions', async (params): Promise<GetReferenceDisplaySuggestionsResponse> => {
-    const p = params as GetReferenceDisplaySuggestionsRequest;
-    const { idToObject } = getContent();
-    const counts = new Map<string, number>();
-    for (const v of idToObject.values()) {
-      const obj = v as Record<string, unknown>;
-      const tgt = obj['target'] as Record<string, unknown> | undefined;
-      if (!tgt || tgt['type'] !== p.type) continue;
-      const parent = obj['parent'] as Record<string, unknown> | undefined;
-      if (!parent) continue;
-      const parentRefs = Array.isArray(parent['references']) ? parent['references'] as unknown[] : [];
-      if (!parentRefs.includes(obj)) continue;
-      const display = obj['display'] as string | undefined;
-      if (display) counts.set(display, (counts.get(display) ?? 0) + 1);
-    }
-    const suggestions = [...counts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([s]) => s);
-    return { suggestions };
-  });
-
-  server.onRequest('getReferenceSuggestions', async (params): Promise<GetReferenceSuggestionsResponse> => {
-    const { currentObjectId } = params as GetReferenceSuggestionsRequest;
-    const { idToObject } = getContent();
-
-    // Walk parent chain looking for an ancestor whose id matches currentObjectId.
-    const belongsToCurrent = (parent: unknown): boolean => {
-      let cursor: unknown = parent;
-      while (cursor && typeof cursor === 'object') {
-        const id = (cursor as { id?: unknown }).id;
-        if (id === currentObjectId) return true;
-        cursor = (cursor as { parent?: unknown }).parent;
-      }
-      return false;
-    };
-
-    const suggestions: RefSuggestion[] = [];
-
-    for (const v of idToObject.values()) {
-      const obj = v as Record<string, unknown>;
-      const tgt = obj['target'] as { type?: string; target?: string } | undefined;
-      const parent = obj['parent'];
-      if (!tgt || !parent) continue;
-      const parentRefs = Array.isArray((parent as { references?: unknown[] }).references)
-        ? (parent as { references: unknown[] }).references
-        : [];
-      if (!parentRefs.includes(obj)) continue;        // only Reference entities
-      const display = obj['display'] as string | undefined;
-      if (!display) continue;                          // filter: must have a display
-      const targetType = tgt.type;
-      const targetId   = tgt.target;
-      if (!targetType || !targetId) continue;
-      let label: string | undefined;
-      if (targetType === 'external') {
-        label = targetId;
-      } else {
-        const resolved = idToObject.get(targetId) as { title?: string; name?: string } | undefined;
-        label = resolved?.title ?? resolved?.name;
-      }
-      if (!label) continue;                            // filter: must have a resolved target
-
-      suggestions.push({
-        source:  belongsToCurrent(parent) ? 'current' : 'other',
-        name:    obj['name'] as string,
-        display,
-        target:  { id: targetId, type: targetType, label },
-      });
-    }
-    return { suggestions };
-  });
-
   server.onRequest('getSelfReferenceDisplaySuggestions', async (): Promise<GetSelfReferenceDisplaySuggestionsResponse> => {
     const { idToObject } = getContent();
     const counts = new Map<string, number>();
@@ -402,6 +406,44 @@ export function registerHandlers(ctx: HandlerContext): void {
       .sort((a, b) => b[1] - a[1])
       .map(([s]) => s);
     return { suggestions };
+  });
+
+  server.onRequest('resolveReferenceTokens', async (params): Promise<ResolveReferenceTokensResponse> => {
+    const p = params as ResolveReferenceTokensRequest;
+    const obj = getContent().idToObject.get(p.id) as Record<string, unknown> | undefined;
+    if (!obj) throw new Error(`Object not found: ${p.id}`);
+    const resolution = getReferenceResolution();
+    if (typeof resolution === 'string') {
+      return { displays: Object.fromEntries(p.payloads.map((payload) => [payload, { error: resolution }])) };
+    }
+    return { displays: resolveReferenceTokens(p.payloads, String(obj['locale'] ?? getActiveLocale()), resolution) };
+  });
+
+  server.onRequest('resolveSelfReference', async (params): Promise<ResolveSelfReferenceResponse> => {
+    const p = params as ResolveSelfReferenceRequest;
+    const content = getContent();
+    if (!content.idToObject.has(p.id)) throw new Error(`Object not found: ${p.id}`);
+    return { display: resolveSelfReference(content, p.blockId, p.display, { locale: getActiveLocale(), rulesets: getRulesets() }) };
+  });
+
+  server.onRequest('getReferenceChoices', async (params): Promise<GetReferenceChoicesResponse> => {
+    const p = params as GetReferenceChoicesRequest;
+    if (!getContent().idToObject.has(p.id)) throw new Error(`Object not found: ${p.id}`);
+    const choices = referenceChoices();
+    return typeof choices === 'string' ? { templates: [], targets: [], error: choices } : choices;
+  });
+
+  server.onRequest('getTermPopupData', async (params): Promise<GetTermPopupDataResponse> => {
+    const p = params as GetTermPopupDataRequest;
+    const content = getContent();
+    const obj = content.idToObject.get(p.id) as Record<string, unknown> | undefined;
+    if (!obj) throw new Error(`Object not found: ${p.id}`);
+    const locale = String(obj['locale'] ?? getActiveLocale());
+    const contentRoot = resolveContentRoot(ctx.context);
+    return {
+      cases: declaredCases(getServices().labelRegistry, locale),
+      references: countTermReferences(content, p.id, (file) => path.relative(contentRoot, file)),
+    };
   });
 
   server.onRequest('openExternalUrl', async (params) => {
@@ -441,7 +483,9 @@ export function registerHandlers(ctx: HandlerContext): void {
         }
         if (type !== undefined) {
           const label = (found['title'] as string | undefined) ?? (found['name'] as string | undefined) ?? p.targetId;
-          result = { id: p.targetId, type, label };
+          const choices = referenceChoices();
+          const path = typeof choices === 'string' ? undefined : choices.targets.find((target) => target.id === p.targetId)?.path;
+          result = { id: p.targetId, type, label, ...(path ? { path } : {}) };
         }
       }
     }
@@ -501,11 +545,11 @@ function targetToYaml(
   const obj = content.idToObject.get(id) as Record<string, unknown> | undefined;
   if (!obj) return fqn || undefined;
 
-  const steps = stepsForObject(obj, type as FqnKind, content);
-  return steps ? buildFqn(steps) : (fqn || undefined);
+  const steps = stepsForObject(obj, type as RefTargetKind, content);
+  return steps ? steps.reduce((joined, step) => fqnJoin(joined, step.kind, step.name), '') : (fqn || undefined);
 }
 
-// The types a remark can hang off, per the FQN grammar (see fqn.ts).
+// The types a remark can hang off, per the FQN grammar (see fqn.ts in @youproof.org/content-model).
 const REMARK_OWNER_TYPES = ['definition', 'theorem', 'proof'];
 
 /**
@@ -518,7 +562,7 @@ const REMARK_OWNER_TYPES = ['definition', 'theorem', 'proof'];
  */
 function stepsForObject(
   obj: Record<string, unknown>,
-  kind: FqnKind,
+  kind: RefTargetKind,
   content: LoadedContent,
 ): FqnStep[] | null {
   const name = obj['name'];
@@ -547,7 +591,7 @@ function stepsForObject(
         REMARK_OWNER_TYPES.includes(o['type'] as string) &&
         ((o['remarks'] as Record<string, unknown>[] | undefined)?.some((r) => r['id'] === obj['id']) ?? false));
       if (!owner) return null;
-      const ownerKind = owner['type'] as FqnKind;
+      const ownerKind = owner['type'] as RefTargetKind;
       const parent = stepsForObject(owner, ownerKind, content);
       return parent ? [...parent, self] : null;
     }
@@ -560,13 +604,13 @@ function stepsForObject(
             `details are not supported.`,
         );
       }
-      const parent = stepsForObject(parentObj, parentObj['type'] as FqnKind, content);
+      const parent = stepsForObject(parentObj, parentObj['type'] as RefTargetKind, content);
       return parent ? [...parent, self] : null;
     }
     case 'chapter': {
       const part = obj['part'] as { name: string; book: { name: string } } | undefined;
       if (!part?.book?.name) return null;
-      // No part step: a chapter is addressed under its book (see fqn.ts).
+      // No part step: a chapter is addressed under its book (see fqn.ts in @youproof.org/content-model).
       return [{ kind: 'book', name: part.book.name }, self];
     }
     case 'section': {
@@ -601,16 +645,19 @@ function findOwner(
   return undefined;
 }
 
-// Types whose `terms` map the model actually represents (see model.ts: `Proof`
-// has no `terms`). Only for these may an empty model mean "the author deleted the
-// terms" — for anything else the field simply isn't modelled, so it must be left
-// exactly as authored rather than deleted. Mirrors how `label` below is only
-// rewritten for the types that model it. Defining terms directly on a proof
-// is a planned content feature; without this guard the first save would silently
-// destroy such a block.
-const TERM_BEARING_TYPES = ['definition', 'theorem', 'remark'];
+// Types whose `terms` map the model represents. Only for these may an empty model
+// mean "the author deleted the terms"; for anything else the field isn't modelled,
+// so it must be left exactly as authored rather than deleted.
+const TERM_BEARING_TYPES = ['definition', 'theorem', 'proof', 'remark'];
 
-const KB_ENTITY_TYPES: string[] = ['definition', 'theorem', 'proof', 'remark'];
+const CLAIM_BEARING_TYPES: readonly string[] = ['definition', 'theorem', 'remark'];
+
+const KB_ENTITY_TYPES: readonly string[] = LABELLED_ENTITY_TYPES;
+
+function reportSavedReferenceProblems(filePath: string, problems: readonly string[]): void {
+  const problem = describeSavedReferenceProblems(path.basename(filePath), problems);
+  if (problem) vscode.window.showErrorMessage(problem);
+}
 
 function showingServicesErrors<T>(fn: () => T): T {
   try {
@@ -621,25 +668,54 @@ function showingServicesErrors<T>(fn: () => T): T {
   }
 }
 
+function declaredCases(registry: LabelRegistry | null, locale: string): string[] {
+  if (!registry) return [];
+  try {
+    return [...labelCases(registry, locale)];
+  } catch {
+    return [];
+  }
+}
+
+function labelVariantsFor(registry: LabelRegistry | null, locale: string, type: string): EntityTypeLabels | undefined {
+  if (!registry || !Object.prototype.hasOwnProperty.call(registry, locale)) return undefined;
+  if (!(LABEL_TYPES as readonly string[]).includes(type)) return undefined;
+  const labels = registry[locale][type as LabelTypeName];
+  return {
+    default: labels.default,
+    variants: Object.entries(labels.variants).map(([key, variant]) => ({ key, canonical: variant.canonical })),
+  };
+}
+
 // Exported for test/services-data.test.mjs. Not part of the extension's public surface.
 export function entityLabelFields(obj: Record<string, unknown>, services: ServicesData): Record<string, unknown> {
   const locale = obj['locale'] as string;
-  const labelVariants = services.entityLabels?.[locale]?.[obj['type'] as KbEntityType];
+  const type = obj['type'] as string;
+  const labelVariants = labelVariantsFor(services.labelRegistry, locale, type);
+  const claimLabelVariants = CLAIM_BEARING_TYPES.includes(type) ? labelVariantsFor(services.labelRegistry, locale, 'claim') : undefined;
   return {
     locale,
     ...(typeof obj['label'] === 'string' ? { label: obj['label'] } : {}),
     ...(obj['hasLabelsBlock'] ? { hasLabelsBlock: true } : {}),
     ...(labelVariants ? { labelVariants } : {}),
-    ...(services.entityLabelsError ? { labelRegistryError: services.entityLabelsError } : {}),
+    ...(CLAIM_BEARING_TYPES.includes(type) && typeof obj['claimLabel'] === 'string' ? { claimLabel: obj['claimLabel'] } : {}),
+    ...(claimLabelVariants ? { claimLabelVariants } : {}),
+    ...(services.labelRegistryError ? { labelRegistryError: services.labelRegistryError } : {}),
   };
 }
 
-// Exported for the round-trip test (test/save-roundtrip.test.mjs), which asserts
-// that saving a knowledge-base file preserves the unmodelled `slug` fields and is
-// idempotent. Not part of the extension's public surface.
-export function saveFromModel(id: string, content: LoadedContent): void {
+/**
+ * Write a content object's file from the model, merged into the YAML on disk so that
+ * keys the model doesn't hold survive. The references its text holds are
+ * written as the `references` list, numbered in the order the site reads them, and
+ * an unchanged list is written back exactly as the file had it. A file the save
+ * leaves with the same data is not rewritten. Returns what the site
+ * build's reader reports about the references as written, checked against
+ * `templates`; without them, nothing is checked.
+ */
+export function saveFromModel(id: string, content: LoadedContent, templates?: DisplayTemplateCollection): string[] {
   const filePath = content.idToFilePath.get(id);
-  if (!filePath) return;
+  if (!filePath) return [];
 
   const obj  = content.idToObject.get(id) as WireBlock;
   const type = obj['type'] as string;
@@ -649,18 +725,28 @@ export function saveFromModel(id: string, content: LoadedContent): void {
   // default schema js-yaml parses them into Date objects, which normalizeStrings
   // then flattens to `{}` (a Date has no enumerable own keys) — corrupting the
   // field on save.
-  const yamlDoc = yaml.load(fs.readFileSync(filePath, 'utf8'), { schema: yaml.CORE_SCHEMA }) as Record<string, unknown>;
+  const onDisk = fs.readFileSync(filePath, 'utf8');
+  const yamlDoc = yaml.load(onDisk, { schema: yaml.CORE_SCHEMA }) as Record<string, unknown>;
 
   // Claim and term slugs are modelled fields now (YP-173), so nothing has to be
   // rescued off the file first. What does have to happen first is the check: a
   // slug the site build would reject must stop the save while the file on disk is
   // still intact, not halfway through being rewritten.
   assertSlugsAreSound(obj, type);
+  assertTermsAreSound(obj, type);
   if (KB_ENTITY_TYPES.includes(type) && 'labels' in yamlDoc) {
     throw new Error(
       `${path.basename(filePath)} still has a 'labels' block, which the site no longer accepts. ` +
         `Remove it in the YAML file and name the variant with 'label' (or omit 'label' for the ` +
         `${type} default), then reload the content before saving here again.`,
+    );
+  }
+  const references = obj['references'] as FileReferences | undefined;
+  if (references?.isDictionary) {
+    throw new Error(
+      `${path.basename(filePath)} still has a 'references' dictionary, which the site no longer accepts. ` +
+        `Convert it to a list with scripts/migrate-display-templates.mjs in the content repo, ` +
+        `then reload the content before saving here again.`,
     );
   }
 
@@ -687,95 +773,42 @@ export function saveFromModel(id: string, content: LoadedContent): void {
     }
   }
 
-  const modelTermsArr = Array.isArray(obj['terms']) ? obj['terms'] as WireBlock[] : [];
+  const modelTermsArr = Array.isArray(obj['terms']) ? obj['terms'] as Term[] : [];
   if (modelTermsArr.length > 0) {
-    const termsYaml: Record<string, unknown> = {};
-    for (const t of modelTermsArr) {
-      const name  = t['name'] as string;
-      const entry: Record<string, unknown> = {};
-      // `slug` first, since the map key is the term's name and the slug belongs
-      // beside its identifier — the same placement the addressable types use.
-      // Omitted when empty: the site falls back to the map key, so an absent slug
-      // is legal content rather than an error, and writing `slug: ''` would not be.
-      if (t['slug']) entry['slug'] = t['slug'];
-      if (t['display'])   entry['display']   = t['display'];
-      if (t['canonical']) entry['canonical'] = t['canonical'];
-      if (Array.isArray(t['synonyms']) && (t['synonyms'] as unknown[]).length)
-        entry['synonyms'] = t['synonyms'];
-      termsYaml[name] = entry;
-    }
-    yamlDoc['terms'] = termsYaml;
+    yamlDoc['terms'] = termsYaml(modelTermsArr);
   } else if (TERM_BEARING_TYPES.includes(type)) {
     delete yamlDoc['terms'];
   }
 
-  const modelRefsArr = Array.isArray(obj['references']) ? obj['references'] as WireBlock[] : [];
-  if (modelRefsArr.length > 0) {
-    const refsYaml: Record<string, unknown> = {};
-    for (const r of modelRefsArr) {
-      const entry: Record<string, unknown> = {};
-      if (r['display']) entry['display'] = r['display'];
-      const tgt = r['target'] as { type: string; target: string } | undefined;
-      if (tgt) {
-        const yamlTarget = targetToYaml(tgt, content);
-        if (yamlTarget) entry['target'] = yamlTarget;
-      }
-      refsYaml[r['name'] as string] = entry;
-    }
-    yamlDoc['references'] = refsYaml;
-  } else {
-    delete yamlDoc['references'];
-  }
+  const kind = referenceFileKind(type);
+  const items = numberReferences(yamlDoc, kind);
+  const section = references && isDeepStrictEqual(items, references.saved)
+    ? references.source
+    : items.length > 0 ? referencesSectionFor(items) : null;
 
   if (KB_ENTITY_TYPES.includes(type)) {
     if (typeof obj['label'] === 'string' && obj['label']) yamlDoc['label'] = obj['label'];
     else delete yamlDoc['label'];
   }
-
-  const reordered = reorderYamlKeys(yamlDoc, type);
-  fs.writeFileSync(filePath, yaml.dump(
-    normalizeStrings(reordered) as Record<string, unknown>,
-    { lineWidth: 120, noCompatMode: true },
-  ));
-}
-
-// Key order per type — keeps saved YAML stable instead of appending keys. The
-// localization fields (`slug`, `locale`), the chapter migration/listing fields
-// (`excerpt`, `published-at`, `legacy-path`) and the crawler-metadata block
-// (`meta`) are included so they stay in place on save (read from / written back
-// verbatim, not modelled). `slug` follows `name` and `locale` follows `slug`, on
-// every type that carries one — a proof and a remark carry none, since each is
-// addressed by its position in the list of the node that owns it rather than by
-// an identifier of its own. Keys not listed are still preserved —
-// appended after these — but list everything the content emits so nothing moves.
-// Types with NO entry here (book, article, newsletter, page, landing) are left
-// untouched by reorderYamlKeys, so their `meta`/`excerpt` keep their authored
-// position; add an entry when the editor gains a UI for those types.
-const CANONICAL_ORDER: Record<string, string[]> = {
-  definition: ['type', 'name', 'slug', 'locale', 'title', 'label', 'remarks', 'terms', 'references', 'body'],
-  theorem:    ['type', 'name', 'slug', 'locale', 'title', 'label', 'proofs', 'remarks', 'terms', 'references', 'body'],
-  proof:      ['type', 'name', 'locale', 'title', 'label', 'remarks', 'terms', 'references', 'body'],
-  remark:     ['type', 'name', 'locale', 'title', 'label', 'terms', 'references', 'body'],
-  section:    ['type', 'name', 'slug', 'locale', 'title', 'references', 'body'],
-  part:       ['type', 'name', 'slug', 'locale', 'title', 'chapters'],
-  chapter:    ['type', 'name', 'slug', 'locale', 'title', 'excerpt', 'published-at', 'legacy-path',
-               'meta', 'thumbnail', 'references',
-               'abstract', 'prerequisite-warning', 'prologue', 'sections', 'epilogue'],
-};
-
-function reorderYamlKeys(yamlDoc: Record<string, unknown>, type: string): Record<string, unknown> {
-  const order = CANONICAL_ORDER[type];
-  if (!order) return yamlDoc;
-  const result: Record<string, unknown> = {};
-  for (const key of order) {
-    if (key in yamlDoc) result[key] = yamlDoc[key];
+  if (CLAIM_BEARING_TYPES.includes(type)) {
+    if (typeof obj['claimLabel'] === 'string' && obj['claimLabel']) yamlDoc['claim-label'] = obj['claimLabel'];
+    else delete yamlDoc['claim-label'];
   }
-  for (const key of Object.keys(yamlDoc)) {
-    if (!(key in result)) result[key] = yamlDoc[key];
-  }
-  return result;
-}
 
+  const rewritten = contentFileText(yamlDoc, type, section);
+  // The dump folds long strings at 120 columns, which would rewrap a file folded otherwise.
+  const unchanged = isDeepStrictEqual(yaml.load(rewritten, { schema: yaml.CORE_SCHEMA }), yaml.load(onDisk, { schema: yaml.CORE_SCHEMA }));
+  const written = unchanged ? onDisk : rewritten;
+  if (!unchanged) fs.writeFileSync(filePath, written);
+  if (references) {
+    references.saved = items;
+    references.source = section;
+  }
+  if (!templates) return [];
+  const doc = yaml.load(written) as Record<string, unknown>;
+  const locale = typeof obj['locale'] === 'string' ? obj['locale'] as string : '';
+  return readReferences(doc['references'], { locale, templates: { [locale]: templates }, texts: fileReferenceTexts(doc, kind) }).errors;
+}
 
 function blockHeader(wire: WireBlock, type: string): WireBlock {
   const r: WireBlock = { type };
@@ -809,7 +842,7 @@ function assertSlugsAreSound(obj: WireBlock, type: string): void {
   const badShape = (kind: string, id: string, slug: string): never => {
     throw new Error(
       `The ${kind} "${id}" has slug ${JSON.stringify(slug)}, which is not a valid identifier: ` +
-        `it must be lowercase kebab-case (${IDENTIFIER_RE.source}). A slug is a segment of the ` +
+        `it must be lowercase kebab-case (${KEBAB_CASE.source}). A slug is a segment of the ` +
         `anchor path that cites it, so it cannot contain a '.', a space or a capital.`,
     );
   };
@@ -841,7 +874,7 @@ function assertSlugsAreSound(obj: WireBlock, type: string): void {
 
   const claimAnchors = new Map<string, string>();
   for (const c of claims) {
-    if (c.slug && !IDENTIFIER_RE.test(c.slug)) badShape('claim', c.name, c.slug);
+    if (c.slug && !KEBAB_CASE.test(c.slug)) badShape('claim', c.name, c.slug);
     const anchor = c.slug || c.name;
     const prior = claimAnchors.get(anchor);
     if (prior !== undefined && prior !== c.name) collide('claim', prior, c.name, anchor);
@@ -853,12 +886,51 @@ function assertSlugsAreSound(obj: WireBlock, type: string): void {
   for (const t of (Array.isArray(obj['terms']) ? obj['terms'] as WireBlock[] : [])) {
     const name = String(t['name'] ?? '');
     const slug = String(t['slug'] ?? '');
-    if (slug && !IDENTIFIER_RE.test(slug)) badShape('term', name, slug);
+    if (slug && !KEBAB_CASE.test(slug)) badShape('term', name, slug);
     const anchor = slug || name;
     const prior = termAnchors.get(anchor);
     if (prior !== undefined && prior !== name) collide('term', prior, name, anchor);
     termAnchors.set(anchor, name);
   }
+}
+
+/**
+ * Refuse a save that would write a term the loader then rejects, which would make
+ * the whole file unloadable. The case keys aren't checked here: the editor writes
+ * back only the cases the file had when it loaded, and those were checked then.
+ */
+function assertTermsAreSound(obj: WireBlock, type: string): void {
+  if (!TERM_BEARING_TYPES.includes(type) || !Array.isArray(obj['terms']) || obj['terms'].length === 0) return;
+  const terms = obj['terms'] as Term[];
+  const unnamed = terms.find((term) => !termCanonical(term));
+  if (unnamed) throw new Error(`The term "${unnamed.name}" has no canonical form. Fill it in before saving.`);
+  const { errors } = readTerms(termsYaml(terms), String(obj['locale'] ?? ''));
+  if (errors.length > 0) {
+    throw new Error(`The terms can't be saved as they are, since the site build would reject them: ${errors.join('; ')}`);
+  }
+}
+
+/**
+ * Refuse a save that leaves out a term other files reference, which would leave
+ * those references with nothing to point at. The panel blocks every way of
+ * deleting such a term's token; this is the backstop, run before the model or the
+ * file is touched. A term counts as kept while one of the saved terms has its id
+ * or its key, since a reference finds the term by its key.
+ */
+function assertReferencedTermsKept(content: LoadedContent, id: string, incoming: readonly ContentTerm[]): void {
+  const obj = content.idToObject.get(id) as { terms?: Term[] } | undefined;
+  const modelTerms = Array.isArray(obj?.terms) ? obj.terms : [];
+  const kept = (term: Term) => incoming.some((t) => t.id === term.id || t.name === term.name);
+  const removed = modelTerms.filter((term) => !kept(term));
+  if (removed.length === 0) return;
+  const counts = countTermReferences(content, id);
+  const referenced: ReferencedTerm[] = removed.flatMap((term) => {
+    const count = counts[term.id];
+    return count && count.otherFiles > 0
+      ? [{ word: termCanonical(term) || term.name, references: count.otherFiles, files: count.fromOtherFiles.length }]
+      : [];
+  });
+  if (referenced.length > 0) throw new Error(referencedTermsMessage(referenced));
 }
 
 function blockToYaml(
@@ -894,16 +966,16 @@ function blockToYaml(
       const r = blockHeader(wire, 'claim');
       r['name']    = wire['name'];
       // `slug` sits right after `name`, matching where it sits on the addressable
-      // types (chapter/section) and in CANONICAL_ORDER below.
+      // types (chapter/section) and in CANONICAL_ORDER in content/writer.ts.
       // The only identifier this editor lets an author type: a new claim block is
       // created with an empty name. It becomes a segment of a dotted path — a
       // reference to it is `...claims.{name}` — so a `.` or a space would make that
       // reference unparseable, and the site build would reject it far from here.
       const claimName = wire['name'];
-      if (typeof claimName !== 'string' || !IDENTIFIER_RE.test(claimName)) {
+      if (typeof claimName !== 'string' || !KEBAB_CASE.test(claimName)) {
         throw new Error(
           `Claim name ${JSON.stringify(claimName)} is not a valid identifier: it must be ` +
-            `lowercase kebab-case (${IDENTIFIER_RE.source}). A claim name is part of the ` +
+            `lowercase kebab-case (${KEBAB_CASE.source}). A claim name is part of the ` +
             `path that references it, so it cannot contain a '.', a space or a capital.`,
         );
       }
@@ -918,13 +990,13 @@ function blockToYaml(
     case 'unordered-list': {
       const r = blockHeader(wire, bt);
       if (wire['leadIn']) r['lead-in'] = wire['leadIn'];
-      r['items'] = wire['items'];
+      r['items'] = Array.isArray(wire['items']) ? [...wire['items']] : wire['items'];
       return r;
     }
     case 'typewriter': {
       const r = blockHeader(wire, 'typewriter');
       if (wire['leadIn']) r['lead-in'] = wire['leadIn'];
-      r['rows'] = wire['rows'];
+      r['rows'] = Array.isArray(wire['rows']) ? [...wire['rows']] : wire['rows'];
       return r;
     }
     case 'quote': {
@@ -982,10 +1054,10 @@ export function updateModelTerms(obj: WireBlock, incoming: ContentTerm[], idToOb
     const existing = modelTerms.find(m => m['id'] === t.id);
     if (existing) {
       existing['name'] = t.name; existing['slug'] = t.slug; existing['display'] = t.display;
-      existing['canonical'] = t.canonical; existing['synonyms'] = t.synonyms;
+      existing['default'] = t.default; existing['variants'] = t.variants;
       return existing;
     }
-    const newTerm: WireBlock = { id: t.id, name: t.name, slug: t.slug, display: t.display, canonical: t.canonical, synonyms: t.synonyms, parent: obj };
+    const newTerm: WireBlock = { id: t.id, name: t.name, slug: t.slug, display: t.display, default: t.default, variants: t.variants, parent: obj };
     idToObject.set(t.id, newTerm);
     return newTerm;
   });
@@ -994,60 +1066,15 @@ export function updateModelTerms(obj: WireBlock, incoming: ContentTerm[], idToOb
   }
 }
 
-// Exported, with serializeRefs below, for the round-trip test
-// (test/save-roundtrip.test.mjs): the two together are the webview round trip a
-// save actually goes through, where a target survives only as its ID. Not part of
-// the extension's public surface.
-export function updateModelRefs(obj: WireBlock, incoming: ContentReference[], idToObject: Map<string, unknown>): void {
-  const resolveTarget = (targetId: string | undefined): WireBlock => {
-    if (!targetId) return { type: 'external', target: '' };
-    const found = idToObject.get(targetId) as Record<string, unknown> | undefined;
-    if (found) {
-      const t = found['type'] as string | undefined;
-      // Every type the FQN grammar can address, so that a path this editor CAN
-      // rebuild is not written back as an empty external — which deletes it.
-      if (['book', 'part', 'chapter', 'section', 'definition', 'theorem', 'proof', 'remark'].includes(t ?? ''))
-        return { type: t!, target: targetId };
-      if (found['blockType'] === 'claim') return { type: 'claim', target: targetId };
-      const parent = found['parent'] as Record<string, unknown> | undefined;
-      const parentTerms = Array.isArray(parent?.['terms']) ? parent!['terms'] as unknown[] : [];
-      if (parentTerms.includes(found)) return { type: 'term', target: targetId };
-      return { type: 'external', target: '' };
-    }
-    // A scheme test, not an `http` test: `mailto:` is an external target too.
-    if (isExternalTarget(targetId)) return { type: 'external', target: targetId };
-    return { type: 'external', target: '' };
-  };
-  // The wire carries only a target's ID, so the authored path is rebuilt on save by
-  // walking the object graph. Carrying the loader's `fqn` over keeps the authored
-  // path as the writer's fallback for as long as the target is the same object —
-  // without it, a path the walk cannot rebuild is written as no target at all,
-  // which deletes it from the file.
-  const carryFqn = (prev: unknown, next: WireBlock): WireBlock => {
-    const p = prev as { target?: string; fqn?: string } | undefined;
-    if (!p?.fqn || p.target !== next['target']) return next;
-    next['fqn'] = p.fqn;
-    // A path with no object behind it is what the loader calls `unresolved` — a
-    // target this editor does not model, such as an article or a page. Naming it
-    // that again is what makes the writer put the path back untouched.
-    if (!next['target']) next['type'] = 'unresolved';
-    return next;
-  };
-  const modelRefs = Array.isArray(obj['references']) ? obj['references'] as WireBlock[] : [];
-  obj['references'] = incoming.map(r => {
-    const existing = modelRefs.find(m => m['id'] === r.id);
-    if (existing) {
-      existing['name'] = r.name; existing['display'] = r.display;
-      existing['target'] = carryFqn(existing['target'], resolveTarget(r.targetId));
-      return existing;
-    }
-    const newRef: WireBlock = { id: r.id, name: r.name, display: r.display, target: resolveTarget(r.targetId), parent: obj };
-    idToObject.set(r.id, newRef);
-    return newRef;
-  });
-  for (const m of modelRefs) {
-    if (!incoming.some(r => r.id === m['id'])) idToObject.delete(m['id'] as string);
-  }
+// The wire carries only a target's type and ID, so the path the loader kept is
+// carried over while the target is unchanged. Without it, a target the editor can't
+// resolve, which has no ID, is written back as no target at all.
+type WireTarget = { type: string; target: string; fqn?: string };
+
+function carryAuthoredPath(previous: WireTarget | undefined, next: WireTarget): WireTarget {
+  return previous?.fqn && previous.type === next.type && previous.target === next.target
+    ? { ...next, fqn: previous.fqn }
+    : next;
 }
 
 function applyWireToBlock(model: WireBlock, wire: WireBlock, parent: WireBlock): void {
@@ -1058,7 +1085,10 @@ function applyWireToBlock(model: WireBlock, wire: WireBlock, parent: WireBlock):
   const bt = wire['blockType'] as string;
   if (bt === 'embed') {
     if ('targetType' in wire || 'targetId' in wire) {
-      model['target'] = { type: String(wire['targetType'] ?? ''), target: String(wire['targetId'] ?? '') };
+      model['target'] = carryAuthoredPath(
+        model['target'] as WireTarget | undefined,
+        { type: String(wire['targetType'] ?? ''), target: String(wire['targetId'] ?? '') },
+      );
     }
     if ('showTitle' in wire) model['showTitle'] = wire['showTitle'];
     else delete model['showTitle'];
@@ -1133,27 +1163,19 @@ export function serializeBlocks(blocks: unknown[]): Record<string, unknown>[] {
   return (blocks as Array<Record<string, unknown>>).map(serializeBlock);
 }
 
-export function serializeRefs(raw: unknown[]): Array<Record<string, unknown>> {
-  return (raw as Array<Record<string, unknown>>).map(r => {
-    const tgt = r['target'] as { type: string; target: string } | undefined;
-    return { id: r['id'], name: r['name'], display: r['display'], targetId: tgt?.target };
-  });
-}
-
 // `slug` is not optional on the wire: updateModelTerms assigns whatever comes
 // back, so a term serialized without one returns `undefined` and the writer then
 // omits the key — deleting a slug that was only ever missing from THIS function.
 export function serializeTerms(raw: unknown[]): Array<Record<string, unknown>> {
   return (raw as Array<Record<string, unknown>>).map(t => ({
     id: t['id'], name: t['name'], slug: t['slug'] ?? '',
-    display: t['display'], canonical: t['canonical'],
-    synonyms: Array.isArray(t['synonyms']) ? t['synonyms'] : [],
+    display: t['display'], default: t['default'], variants: t['variants'],
   }));
 }
 
 // ─── Target object map builder ────────────────────────────────────────────────
 
-function buildTargetObjects(rawRefs: unknown[], blocks: unknown[], content: LoadedContent): Record<string, ContentTargetObject> {
+function buildTargetObjects(blocks: unknown[], content: LoadedContent): Record<string, ContentTargetObject> {
   const result: Record<string, ContentTargetObject> = {};
   const addTarget = (tgt: { type: string; target: string } | undefined): void => {
     const targetId = tgt?.target;
@@ -1168,10 +1190,6 @@ function buildTargetObjects(rawRefs: unknown[], blocks: unknown[], content: Load
     const label = (targetObj['title'] as string | undefined) ?? (targetObj['name'] as string | undefined) ?? targetId;
     result[targetId] = { id: targetId, type, label };
   };
-
-  for (const r of rawRefs as Array<Record<string, unknown>>) {
-    addTarget(r['target'] as { type: string; target: string } | undefined);
-  }
 
   const walk = (bs: unknown[]): void => {
     for (const b of bs as Array<Record<string, unknown>>) {
@@ -1190,21 +1208,7 @@ function buildTargetObjects(rawRefs: unknown[], blocks: unknown[], content: Load
 // ─── Content tree builder ─────────────────────────────────────────────────────
 
 export function buildContentTree(content: LoadedContent): Pick<GetContentTreeResponse, 'books' | 'kb'> {
-  function group(id: string, label: string, children: ContentTreeItem[]): ContentTreeItem {
-    return { id, type: 'group', label, isFileBacked: false, children };
-  }
-
-  function refItems(refs: Array<{ id: string; name: string; display: string; target: { target: string } }>): ContentTreeItem[] {
-    return refs.map(r => ({
-      id: r.id, type: 'reference' as const,
-      label: `${r.name}`,
-      isFileBacked: false,
-      targetId: r.target.target || undefined,
-      children: [],
-    }));
-  }
-
-  function termItems(terms: Array<{ id: string; name: string; canonical: string }>): ContentTreeItem[] {
+  function termItems(terms: Array<{ id: string; name: string }>): ContentTreeItem[] {
     return terms.map(t => ({ id: t.id, type: 'term' as const, label: `${t.name}`, isFileBacked: false, children: [] }));
   }
 
@@ -1216,10 +1220,9 @@ export function buildContentTree(content: LoadedContent): Pick<GetContentTreeRes
 
   function entityChildren(entity: Definition | Theorem | Proof | Remark): ContentTreeItem[] {
     const anyEntity = entity as unknown as Record<string, unknown>;
-    const terms  = Array.isArray(anyEntity['terms']) ? anyEntity['terms'] as Array<{ id: string; name: string; canonical: string }> : [];
-    const refs   = entity.references as Array<{ id: string; name: string; display: string; target: { target: string } }>;
+    const terms  = Array.isArray(anyEntity['terms']) ? anyEntity['terms'] as Array<{ id: string; name: string }> : [];
     const body   = entity.body as unknown as Array<Record<string, unknown>>;
-    return [...termItems(terms), ...claimItems(body), ...refItems(refs)];
+    return [...termItems(terms), ...claimItems(body)];
   }
 
   function entityToTree(entity: Definition | Theorem | Proof | Remark): ContentTreeItem {
@@ -1265,20 +1268,13 @@ export function buildContentTree(content: LoadedContent): Pick<GetContentTreeRes
     id: book.id, type: 'book', label: book.title, isFileBacked: book.filePath !== null,
     children: book.parts.map(part => ({
       id: part.id, type: 'part', label: part.title, isFileBacked: part.filePath !== null,
-      children: part.chapters.map(chapter => {
-        const chRefs = chapter.references as Array<{ id: string; name: string; display: string; target: { target: string } }>;
-        const chChildren: ContentTreeItem[] = [
-          ...(chRefs.length ? [group(`${chapter.id}:_refs`, 'References', refItems(chRefs))] : []),
-          ...chapter.sections.map(section => {
-            const secRefs = section.references as Array<{ id: string; name: string; display: string; target: { target: string } }>;
-            return {
-              id: section.id, type: 'section' as const, label: section.title, isFileBacked: section.filePath !== null,
-              children: refItems(secRefs),
-            };
-          }),
-        ];
-        return { id: chapter.id, type: 'chapter', label: chapter.title, isFileBacked: chapter.filePath !== null, children: chChildren };
-      }),
+      children: part.chapters.map(chapter => ({
+        id: chapter.id, type: 'chapter', label: chapter.title, isFileBacked: chapter.filePath !== null,
+        children: chapter.sections.map(section => ({
+          id: section.id, type: 'section' as const, label: section.title, isFileBacked: section.filePath !== null,
+          children: [],
+        })),
+      })),
     })),
   }));
 

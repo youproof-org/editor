@@ -1,0 +1,8 @@
+type: remark
+name: alaptetel-megjegyzes
+locale: hu
+body:
+  - type: claim
+    name: egyertelmu
+    slug: egyertelmu
+    content: A felbontás a sorrendtől eltekintve egyértelmű.

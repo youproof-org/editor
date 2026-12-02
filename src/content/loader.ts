@@ -2,18 +2,22 @@ import * as fs from 'fs';
 import * as path from 'path';
 import yaml from 'js-yaml';
 import type {
-  LoadedContent,
+  LoadedContent, LoadProblem, NumberingScope,
   Book, Part, Chapter, Section,
   Namespace, Definition, Theorem, Proof, Remark,
-  Term, Reference, RefTarget, RefTargetType, RefParent,
+  Term, RefTarget, RefTargetType, RefParent, FileReferences,
   ContentBlock, BlockParent,
   SubsectionBlock, DetailsBlock, EmbedBlock,
+  ClaimLabelFields,
   EntityLabelFields,
 } from './model';
-import { isExternalTarget, parseFqn, type FqnKind } from './fqn';
+import { fqnJoin, isExternalTarget, parseFqn, type FqnStep, type RefTargetKind } from '@youproof.org/content-model';
+import { fileReferenceTexts, readReferences, type DisplayTemplateCollection, type ReferenceFileKind } from '@youproof.org/display-templates';
 import { normalizeStrings } from './normalize';
 import { collectBlockText } from '../protocol/blockText';
 import { maskFormulas } from '../protocol/formula';
+import { holdReferences, referencesSection } from './references';
+import { readTerms } from './terms';
 
 // Structural YAML files (a directory's own content object) — excluded when
 // scanning a directory for child section files, which are matched by `name`.
@@ -22,6 +26,8 @@ const STRUCTURAL_YAML_FILES = new Set([
   'article.yaml', 'newsletter.yaml', 'page.yaml', 'landing.yaml',
   'namespace.yaml',
 ]);
+
+const noReferences = (): FileReferences => ({ saved: [], source: null, isDictionary: false, problems: [] });
 
 // ─── ID generation ────────────────────────────────────────────────────────────
 
@@ -44,7 +50,14 @@ function sectionKey(b: string, p: string, c: string, s: string) { return `/books
 // so the in-memory model never mixes locales. A locale with no content yields an
 // empty model (no error) — that's what makes the per-locale reload buttons
 // forward-compatible before other locales exist.
-export function loadContent(contentRoot: string, locale: string, siteDefaultLocale: string = locale): LoadedContent {
+// `templates` is the locale's display template collection, which the references are
+// checked against. Without it they aren't checked, and no file has reference problems.
+// `termCases` are the case keys the locale declares in the label registry, which the
+// terms' cases are checked against. Without them the case keys aren't checked.
+export function loadContent(
+  contentRoot: string, locale: string, siteDefaultLocale: string = locale, templates?: DisplayTemplateCollection,
+  termCases?: readonly string[],
+): LoadedContent {
   // A content file's locale: its `locale` field, else the first locale in locales.json,
   // which is the website's default when its DEFAULT_LOCALE build setting is unset. Not
   // youproof.defaultLocale, which only picks the locale the editor opens with.
@@ -57,6 +70,9 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
   const filePathToId = new Map<string, string>();
   const idToObject   = new Map<string, unknown>();
   const refPathToId  = new Map<string, string>(); // temporary; discarded after Pass 2
+  const problems: LoadProblem[] = [];
+  const problem = (message: string, scope?: NumberingScope): void => { problems.push({ message, ...(scope ? { scope } : {}) }); };
+  const failure = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
   type PendingEntry = { set: (r: RefTarget) => void; raw: unknown };
   const pending: PendingEntry[] = [];
@@ -132,6 +148,10 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
     };
   }
 
+  function readClaimLabel(data: Record<string, unknown>): ClaimLabelFields {
+    return typeof data['claim-label'] === 'string' ? { claimLabel: data['claim-label'] } : {};
+  }
+
   function parseLogo(raw: unknown): { src: string; alt: string } | undefined {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
     const obj = raw as Record<string, unknown>;
@@ -140,32 +160,28 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
 
   // ─── Term / Reference / Block loading ────────────────────────────────────────
 
-  function sortByFirstOccurrence<T extends { name: string }>(
-    items: T[], text: string, type: 'ref' | 'term',
-  ): T[] {
+  function sortTermsByFirstOccurrence(terms: Term[], text: string): Term[] {
     const masked = maskFormulas(text);
     const pos = (name: string): number => {
-      const re = type === 'ref'
-        ? new RegExp(`(?<!\\[)\\[${name}\\](?!\\])`)
-        : new RegExp(`\\[\\[${name}\\]\\]`);
-      const m = re.exec(masked);
+      const m = new RegExp(`\\[\\[${name}\\]\\]`).exec(masked);
       return m !== null ? m.index : Infinity;
     };
-    return [...items].sort((a, b) => pos(a.name) - pos(b.name));
+    return [...terms].sort((a, b) => pos(a.name) - pos(b.name));
   }
 
-  function loadTerms(rawMap: unknown, parent: Definition | Theorem | Remark): Term[] {
-    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return [];
-    return Object.entries(rawMap as Record<string, unknown>).flatMap(([key, v]) => {
-      if (!v || typeof v !== 'object' || Array.isArray(v)) return [];
-      const obj = v as Record<string, unknown>;
-      const id  = genId();
-      const synonyms = Array.isArray(obj['synonyms'])
-        ? (obj['synonyms'] as unknown[]).filter((s): s is string => typeof s === 'string')
-        : [];
-      const term: Term = { id, name: key, slug: str(obj, 'slug', ''), display: str(obj, 'display', ''), canonical: str(obj, 'canonical', key), synonyms, parent };
+  // A term the site build would reject fails the file, as the build does, so the
+  // entity isn't loaded and a save can't write the map without it.
+  function loadTerms(rawMap: unknown, parent: Definition | Theorem | Proof | Remark): Term[] {
+    const { terms, errors } = readTerms(rawMap, parent.locale, termCases);
+    if (errors.length > 0) throw new Error(errors.join('; '));
+    return Object.entries(terms ?? {}).map(([key, read]) => {
+      const id = genId();
+      const term: Term = {
+        id, name: key, slug: read.slug ?? '', display: typeof read.display === 'string' ? read.display : '',
+        default: read.default, variants: read.variants, parent,
+      };
       reg(id, term);
-      return [term];
+      return term;
     });
   }
 
@@ -184,17 +200,21 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
     pending.push({ set, raw: rawTarget });
   }
 
-  function loadRefs(rawMap: unknown, parent: RefParent): Reference[] {
-    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return [];
-    return Object.entries(rawMap as Record<string, unknown>).flatMap(([key, v]) => {
-      if (!v || typeof v !== 'object' || Array.isArray(v)) return [];
-      const obj = v as Record<string, unknown>;
-      const id  = genId();
-      const ref: Reference = { id, name: key, display: str(obj, 'display', ''), target: { type: 'external', target: '' }, parent };
-      reg(id, ref);
-      enqueueTarget(obj['target'], r => { ref.target = r; });
-      return [ref];
-    });
+  // Read with the site build's reader from the file as YAML parses it, before
+  // normalizeStrings, so the items, the texts their tokens sit in and the order are
+  // the ones the site reads. Each item is then put into the tokens that cite it in
+  // `data`, the parsed file the blocks are loaded from.
+  function loadReferences(filePath: string, kind: ReferenceFileKind, parent: RefParent, data: Record<string, unknown>): FileReferences {
+    const source = fs.readFileSync(filePath, 'utf-8');
+    const parsed = yaml.load(source);
+    const file = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+    const list = file['references'];
+    const isDictionary = list !== null && typeof list === 'object' && !Array.isArray(list);
+    const problems = templates
+      ? readReferences(list, { locale: parent.locale, templates: { [parent.locale]: templates }, texts: fileReferenceTexts(file, kind) }).errors
+      : [];
+    if (Array.isArray(list)) holdReferences(data, kind, list);
+    return { saved: Array.isArray(list) ? list : [], source: referencesSection(source), isDictionary, problems };
   }
 
   function loadBlocks(rawList: unknown, parent: BlockParent): ContentBlock[] {
@@ -279,6 +299,7 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
   function loadBook(booksDir: string, bookName: string): Book | null {
     const bookDir  = path.join(booksDir, bookName);
     const bookYaml = path.join(bookDir, 'book.yaml');
+    const bookFqn  = fqnJoin('', 'book', bookName);
     try {
       const data = readYaml(bookYaml);
       if (localeOf(data) !== locale) return null; // book (and its subtree) belongs to another locale
@@ -290,15 +311,26 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
       };
       registerFile(id, bookYaml); reg(id, book); regRef(bookKey(bookName), id);
       book.parts = strArr(data, 'parts')
-        .map(p => loadPart(bookDir, p, bookName, book))
+        .map(p => loadPart(bookDir, p, bookName, book, bookFqn))
         .filter((p): p is Part => p !== null);
       return book;
-    } catch { return null; }
+    } catch (err) {
+      problem(`book '${bookName}' in episodes.yaml could not be loaded from ${bookYaml}: ${failure(err)}`, { kind: 'all' });
+      return null;
+    }
   }
 
-  function loadPart(bookDir: string, partName: string, bookName: string, book: Book): Part | null {
-    const partDir  = findChildDir(bookDir, partName, 'part.yaml');
-    if (!partDir) return null;
+  function loadPart(bookDir: string, partName: string, bookName: string, book: Book, bookFqn: string): Part | null {
+    const bookScope: NumberingScope = { kind: 'book', fqn: bookFqn };
+    let partDir: string | null;
+    try { partDir = findChildDir(bookDir, partName, 'part.yaml'); } catch (err) {
+      problem(`part '${partName}' of book '${bookName}' could not be found: ${failure(err)}`, bookScope);
+      return null;
+    }
+    if (!partDir) {
+      problem(`${path.join(bookDir, 'book.yaml')} lists part '${partName}', but no part.yaml under ${bookDir} has that name`, bookScope);
+      return null;
+    }
     const partYaml = path.join(partDir, 'part.yaml');
     try {
       const data = readYaml(partYaml);
@@ -310,18 +342,31 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
       };
       registerFile(id, partYaml); reg(id, part); regRef(partKey(bookName, partName), id);
       part.chapters = strArr(data, 'chapters')
-        .map(c => loadChapter(partDir, c, partName, bookName, part))
+        .map(c => loadChapter(partYaml, c, partName, bookName, part, bookFqn))
         .filter((c): c is Chapter => c !== null);
       return part;
-    } catch { return null; }
+    } catch (err) {
+      problem(`part '${partName}' could not be loaded from ${partYaml}: ${failure(err)}`, bookScope);
+      return null;
+    }
   }
 
   function loadChapter(
-    partDir: string, chapterName: string, partName: string, bookName: string, part: Part,
+    partYaml: string, chapterName: string, partName: string, bookName: string, part: Part, bookFqn: string,
   ): Chapter | null {
-    const chapterDir  = findChildDir(partDir, chapterName, 'chapter.yaml');
-    if (!chapterDir) return null;
+    const partDir = path.dirname(partYaml);
+    const bookScope: NumberingScope = { kind: 'book', fqn: bookFqn };
+    let chapterDir: string | null;
+    try { chapterDir = findChildDir(partDir, chapterName, 'chapter.yaml'); } catch (err) {
+      problem(`chapter '${chapterName}' listed in ${partYaml} could not be found: ${failure(err)}`, bookScope);
+      return null;
+    }
+    if (!chapterDir) {
+      problem(`${partYaml} lists chapter '${chapterName}', but no chapter.yaml under ${partDir} has that name`, bookScope);
+      return null;
+    }
     const chapterYaml = path.join(chapterDir, 'chapter.yaml');
+    const chapterScope: NumberingScope = { kind: 'chapter', fqn: fqnJoin(bookFqn, 'chapter', chapterName) };
     try {
       const data = readYaml(chapterYaml);
       const id   = genId();
@@ -329,44 +374,55 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
         id, filePath: chapterYaml, type: 'chapter',
         name: chapterName, title: str(data, 'title', chapterName), locale: localeOf(data),
         thumbnail: parseLogo(data['thumbnail']),
-        references: [], abstract: [], prerequisiteWarning: [],
+        references: noReferences(), abstract: [], prerequisiteWarning: [],
         prologue: [], sections: [], epilogue: [], part,
       };
       registerFile(id, chapterYaml); reg(id, chapter); regRef(chapterKey(bookName, partName, chapterName), id);
-      chapter.references          = loadRefs(data['references'], chapter);
+      chapter.references          = loadReferences(chapterYaml, 'chapter', chapter, data);
       chapter.abstract            = loadBlocks(data['abstract'], chapter);
       chapter.prerequisiteWarning = loadBlocks(data['prerequisite-warning'], chapter);
       chapter.prologue            = loadBlocks(data['prologue'], chapter);
       chapter.epilogue            = loadBlocks(data['epilogue'], chapter);
-      const chText = collectBlockText([...chapter.abstract, ...chapter.prerequisiteWarning, ...chapter.prologue, ...chapter.epilogue]);
-      chapter.references = sortByFirstOccurrence(chapter.references, chText, 'ref');
       chapter.sections = strArr(data, 'sections')
-        .map(s => loadSection(chapterDir, s, chapterName, partName, bookName, chapter))
+        .map(s => loadSection(chapterYaml, s, chapterName, partName, bookName, chapter, chapterScope))
         .filter((s): s is Section => s !== null);
       return chapter;
-    } catch { return null; }
+    } catch (err) {
+      problem(`chapter '${chapterName}' could not be loaded from ${chapterYaml}: ${failure(err)}`, bookScope);
+      return null;
+    }
   }
 
   function loadSection(
-    chapterDir: string, sectionName: string,
-    chapterName: string, partName: string, bookName: string, chapter: Chapter,
+    chapterYaml: string, sectionName: string,
+    chapterName: string, partName: string, bookName: string, chapter: Chapter, chapterScope: NumberingScope,
   ): Section | null {
-    const sectionFile = findChildFile(chapterDir, sectionName);
-    if (!sectionFile) return null;
+    const chapterDir = path.dirname(chapterYaml);
+    let sectionFile: string | null;
+    try { sectionFile = findChildFile(chapterDir, sectionName); } catch (err) {
+      problem(`section '${sectionName}' listed in ${chapterYaml} could not be found: ${failure(err)}`, chapterScope);
+      return null;
+    }
+    if (!sectionFile) {
+      problem(`${chapterYaml} lists section '${sectionName}', but no section file in ${chapterDir} has that name`, chapterScope);
+      return null;
+    }
     try {
       const data = readYaml(sectionFile);
       const id   = genId();
       const section: Section = {
         id, filePath: sectionFile, type: 'section',
         name: sectionName, title: str(data, 'title', sectionName), locale: localeOf(data),
-        references: [], body: [], chapter,
+        references: noReferences(), body: [], chapter,
       };
       registerFile(id, sectionFile); reg(id, section); regRef(sectionKey(bookName, partName, chapterName, sectionName), id);
-      section.references = loadRefs(data['references'], section);
+      section.references = loadReferences(sectionFile, 'section', section, data);
       section.body       = loadBlocks(data['body'], section);
-      section.references = sortByFirstOccurrence(section.references, collectBlockText(section.body), 'ref');
       return section;
-    } catch { return null; }
+    } catch (err) {
+      problem(`section '${sectionName}' could not be loaded from ${sectionFile}: ${failure(err)}`, chapterScope);
+      return null;
+    }
   }
 
   // ─── Knowledge base ───────────────────────────────────────────────────────────
@@ -474,15 +530,15 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
           id, filePath, type: 'definition', name, namespacePath: nsPath, locale: localeOf(data),
           title: data['title'] as string | undefined,
           ...readLabelFields(data),
-          terms: [], references: [], body: [], remarks: [], namespace,
+          ...readClaimLabel(data),
+          terms: [], references: noReferences(), body: [], remarks: [], namespace,
         };
-        registerFile(id, filePath); reg(id, def); regRef(key, id);
         def.terms      = loadTerms(data['terms'], def);
-        def.references = loadRefs(data['references'], def);
+        registerFile(id, filePath); reg(id, def); regRef(key, id);
+        def.references = loadReferences(filePath, 'entity', def, data);
         def.body       = loadBlocks(data['body'], def);
         const defText  = collectBlockText(def.body);
-        def.terms      = sortByFirstOccurrence(def.terms,      defText, 'term');
-        def.references = sortByFirstOccurrence(def.references, defText, 'ref');
+        def.terms      = sortTermsByFirstOccurrence(def.terms, defText);
         remarkNames.set(id, strArr(data, 'remarks'));
         return def;
       }
@@ -492,15 +548,15 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
           id, filePath, type: 'theorem', name, namespacePath: nsPath, locale: localeOf(data),
           title: data['title'] as string | undefined,
           ...readLabelFields(data),
-          terms: [], references: [], body: [], proofs: [], remarks: [], namespace,
+          ...readClaimLabel(data),
+          terms: [], references: noReferences(), body: [], proofs: [], remarks: [], namespace,
         };
-        registerFile(id, filePath); reg(id, thm); regRef(key, id);
         thm.terms      = loadTerms(data['terms'], thm);
-        thm.references = loadRefs(data['references'], thm);
+        registerFile(id, filePath); reg(id, thm); regRef(key, id);
+        thm.references = loadReferences(filePath, 'entity', thm, data);
         thm.body       = loadBlocks(data['body'], thm);
         const thmText  = collectBlockText(thm.body);
-        thm.terms      = sortByFirstOccurrence(thm.terms,      thmText, 'term');
-        thm.references = sortByFirstOccurrence(thm.references, thmText, 'ref');
+        thm.terms      = sortTermsByFirstOccurrence(thm.terms, thmText);
         proofNames.set(id, strArr(data, 'proofs'));
         remarkNames.set(id, strArr(data, 'remarks'));
         return thm;
@@ -510,12 +566,13 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
         const proof: Proof = {
           id, filePath, type: 'proof', name, namespacePath: nsPath, locale: localeOf(data),
           ...readLabelFields(data),
-          references: [], body: [], remarks: [], namespace,
+          terms: [], references: noReferences(), body: [], remarks: [], namespace,
         };
+        proof.terms      = loadTerms(data['terms'], proof);
         registerFile(id, filePath); reg(id, proof); regRef(key, id);
-        proof.references = loadRefs(data['references'], proof);
+        proof.references = loadReferences(filePath, 'entity', proof, data);
         proof.body       = loadBlocks(data['body'], proof);
-        proof.references = sortByFirstOccurrence(proof.references, collectBlockText(proof.body), 'ref');
+        proof.terms      = sortTermsByFirstOccurrence(proof.terms, collectBlockText(proof.body));
         remarkNames.set(id, strArr(data, 'remarks'));
         return proof;
       }
@@ -524,17 +581,20 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
       const rem: Remark = {
         id, filePath, type: 'remark', name, namespacePath: nsPath, locale: localeOf(data),
         ...readLabelFields(data),
-        terms: [], references: [], body: [], namespace,
+        ...readClaimLabel(data),
+        terms: [], references: noReferences(), body: [], namespace,
       };
-      registerFile(id, filePath); reg(id, rem); regRef(key, id);
       rem.terms      = loadTerms(data['terms'], rem);
-      rem.references = loadRefs(data['references'], rem);
+      registerFile(id, filePath); reg(id, rem); regRef(key, id);
+      rem.references = loadReferences(filePath, 'entity', rem, data);
       rem.body       = loadBlocks(data['body'], rem);
       const remText  = collectBlockText(rem.body);
-      rem.terms      = sortByFirstOccurrence(rem.terms,      remText, 'term');
-      rem.references = sortByFirstOccurrence(rem.references, remText, 'ref');
+      rem.terms      = sortTermsByFirstOccurrence(rem.terms, remText);
       return rem;
-    } catch { return null; }
+    } catch (err) {
+      problem(`${filePath} could not be loaded: ${failure(err)}`);
+      return null;
+    }
   }
 
   // ─── Pass 1 execution ─────────────────────────────────────────────────────────
@@ -548,15 +608,24 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
     const remarkByName = new Map(lists.remarks.map(r => [r.name, r]));
     const proofByName  = new Map(lists.proofs.map(p => [p.name, p]));
 
+    // An owner can only list a proof or remark of its own namespace here, where the
+    // site looks across the knowledge base, so a name that isn't found is reported:
+    // the site would attach it, or fail the build.
+    const owned = <T extends { name: string }>(owner: Definition | Theorem | Proof, listed: string[], byName: Map<string, T>, container: string): T[] =>
+      listed.flatMap(name => {
+        const found = byName.get(name);
+        if (!found) problem(`${owner.filePath} lists '${name}' in ${container}, but its namespace has no ${container === 'proofs' ? 'proof' : 'remark'} of that name`);
+        return found ? [found] : [];
+      });
     for (const def of lists.defs) {
-      def.remarks = (remarkNames.get(def.id) ?? []).map(n => remarkByName.get(n)).filter((r): r is Remark => !!r);
+      def.remarks = owned(def, remarkNames.get(def.id) ?? [], remarkByName, 'remarks');
     }
     for (const thm of lists.thms) {
-      thm.proofs  = (proofNames.get(thm.id)  ?? []).map(n => proofByName.get(n)).filter((p): p is Proof => !!p);
-      thm.remarks = (remarkNames.get(thm.id) ?? []).map(n => remarkByName.get(n)).filter((r): r is Remark => !!r);
+      thm.proofs  = owned(thm, proofNames.get(thm.id)  ?? [], proofByName, 'proofs');
+      thm.remarks = owned(thm, remarkNames.get(thm.id) ?? [], remarkByName, 'remarks');
     }
     for (const proof of lists.proofs) {
-      proof.remarks = (remarkNames.get(proof.id) ?? []).map(n => remarkByName.get(n)).filter((r): r is Remark => !!r);
+      proof.remarks = owned(proof, remarkNames.get(proof.id) ?? [], remarkByName, 'remarks');
     }
   }
 
@@ -574,7 +643,7 @@ export function loadContent(contentRoot: string, locale: string, siteDefaultLoca
     set(resolveTarget(raw, { books, defsByName, thmsByName }));
   }
 
-  return { books, kb, idToFilePath, filePathToId, idToObject };
+  return { books, kb, idToFilePath, filePathToId, idToObject, problems };
 }
 
 // ─── Reference target resolution (Pass 2) ────────────────────────────────────
@@ -607,7 +676,7 @@ function resolveTarget(
   const target = raw.trim();
   if (isExternalTarget(target)) return { type: 'external', target };
 
-  const steps = parseFqn(target);
+  const steps = fqnSteps(target);
   if (!steps) return { type: 'unresolved', target: '', fqn: target };
 
   const unresolved: RefTarget = { type: 'unresolved', target: '', fqn: target };
@@ -645,10 +714,23 @@ function resolveTarget(
   return unresolved;
 }
 
+/**
+ * The steps of a well-formed path that the content model allows, or null. A path
+ * the grammar rejects, such as a claim under a proof, stays `unresolved` with its
+ * text kept, so the editor writes it back as authored and the site build reports it.
+ */
+function fqnSteps(target: string): readonly FqnStep[] | null {
+  try {
+    return parseFqn(target, 'reference target').steps;
+  } catch {
+    return null;
+  }
+}
+
 /** One step down from `node` into its `kind` children, by name. */
 function childOf(
   node: Record<string, unknown> | undefined,
-  kind: FqnKind,
+  kind: RefTargetKind,
   name: string,
 ): Record<string, unknown> | undefined {
   if (!node) return undefined;

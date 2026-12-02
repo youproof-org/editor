@@ -31,12 +31,6 @@ body {
   padding: 20px 28px 240px;
 }
 
-.node-view-refs {
-  padding: 8px 28px 16px;
-  border-top: 1px solid var(--vscode-widget-border, #454545);
-  background: var(--vscode-editor-background);
-}
-
 .msg {
   font-size: 12px;
   color: var(--vscode-descriptionForeground);
@@ -396,75 +390,10 @@ details > summary:hover { opacity: 0.8; }
   margin-bottom: 4px;
 }
 
-.bottom-pane-content { overflow-y: auto; max-height: 150px; scroll-padding-top: 24px; }
-
-.refs-table { width: 100%; border-collapse: collapse; table-layout: auto; font-size: var(--vscode-font-size); }
-
-.refs-table--refs  th:nth-child(2),  .refs-table--refs  td:nth-child(2),
-.refs-table--refs  th:nth-child(4),  .refs-table--refs  td:nth-child(4)
-{ min-width: 100px; }
-
-/* Name, slug, display and canonical — one more column since YP-173 added slug. */
-.refs-table--terms th:nth-child(2),  .refs-table--terms td:nth-child(2),
-.refs-table--terms th:nth-child(3),  .refs-table--terms td:nth-child(3),
-.refs-table--terms th:nth-child(4),  .refs-table--terms td:nth-child(4)
-{ min-width: 100px; }
-
-.refs-table thead { position: sticky; top: 0; background: var(--vscode-editor-background); z-index: 1; }
-
-.refs-table th {
-  position: relative;
-  text-align: left;
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--vscode-descriptionForeground);
-  padding: 2px 6px 4px;
-  border-bottom: 1px solid var(--vscode-widget-border, #454545);
-  overflow: hidden;
-}
-
-.col-resizer {
-  position: absolute;
-  right: 0;
-  top: 0;
-  width: 6px;
-  height: 100%;
-  cursor: col-resize;
-  user-select: none;
-}
-.col-resizer:hover { background: var(--vscode-focusBorder); opacity: 0.5; }
-
-.refs-table td                { padding: 2px 4px; vertical-align: middle; }
-.refs-table-th--icon          { padding: 0 !important; border-bottom: 1px solid var(--vscode-widget-border, #454545); }
-.refs-table-td--icon          { padding: 2px 4px; text-align: center; }
-.ref-row-icon                 { color: #9b72d0; font-size: 13px; }
-
-.ref-input {
-  width: 100%;
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--vscode-foreground);
-  font-family: var(--vscode-font-family);
-  font-size: var(--vscode-font-size);
-  padding: 1px 4px;
-  border-radius: 2px;
-  outline: none;
-}
-.ref-input:hover  { border-color: var(--vscode-input-border, #454545); }
-.ref-input:focus  { border-color: var(--vscode-focusBorder); background: var(--vscode-input-background); }
-.ref-input--dup   { border-color: var(--vscode-editorError-foreground, #f14c4c) !important; }
-/* A malformed slug is an error: the save is refused. An ABSENT one only warns —
-   the site falls back to the English name, so the page works and the URL is
-   merely in the wrong language. See media/src/shared/slug.ts. */
-.ref-input--invalid { border-color: var(--vscode-editorError-foreground, #f14c4c) !important; }
-.ref-input--warn    { border-color: var(--vscode-editorWarning-foreground, #cca700) !important; }
 .field-input--invalid { border-color: var(--vscode-editorError-foreground, #f14c4c) !important; }
 .field-input--warn    { border-color: var(--vscode-editorWarning-foreground, #cca700) !important; }
 .field-hint { color: var(--vscode-descriptionForeground); font-size: 10px; padding: 2px 0 0 2px; }
 
-.ref-target-cell  { display: flex; align-items: center; gap: 5px; padding: 2px 6px; white-space: nowrap; }
 .target-selector  { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
 .ref-target-label { color: var(--vscode-descriptionForeground); font-size: var(--vscode-font-size); }
 
@@ -555,86 +484,11 @@ details > summary:hover { opacity: 0.8; }
 
 .ref-cancel-select-btn:hover { border-color: var(--vscode-focusBorder); color: var(--vscode-foreground); }
 
-/* ─── Bottom pane tabs ──────────────────────────────────────────────────────── */
-
-.bottom-pane-tabs {
-  display: flex;
-  border-bottom: 1px solid var(--vscode-widget-border, #454545);
-  margin-bottom: 4px;
-}
-
-.bottom-pane-tab {
-  padding: 3px 10px;
-  font-size: 11px;
-  background: none;
-  border: none;
-  color: var(--vscode-descriptionForeground);
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  font-family: var(--vscode-font-family);
-}
-
-.bottom-pane-tab--active {
-  color: var(--vscode-foreground);
-  border-bottom-color: var(--vscode-focusBorder);
-}
-
-/* ─── Terms table ───────────────────────────────────────────────────────────── */
-
-.term-row-icon { color: #c8a832; font-size: 13px; }
-
-.synonym-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px 4px; }
-
-.synonym-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  background: rgba(200,168,50,0.12);
-  border: 1px solid #c8a832;
-  color: #c8a832;
-  border-radius: 10px;
-  padding: 0 5px 0 7px;
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.synonym-remove {
-  background: none;
-  border: none;
-  color: #c8a832;
-  cursor: pointer;
-  font-size: 11px;
-  padding: 0;
-  opacity: 0.6;
-  line-height: 1;
-}
-.synonym-remove:hover { opacity: 1; }
-
-.synonym-insert-input {
-  width: 6px;
-  border: none;
-  border-bottom: 1px solid transparent;
-  background: transparent;
-  color: var(--vscode-foreground);
-  font-family: var(--vscode-font-family);
-  font-size: var(--vscode-font-size);
-  outline: none;
-  padding: 1px 2px;
-  transition: width 0.1s;
-}
-.synonym-insert-input:focus { width: 80px; border-bottom-color: var(--vscode-focusBorder); }
-.synonym-insert-input--hint { width: 20px; }
-
 /* ─── CodeMirror field ──────────────────────────────────────────────────────── */
-
-.ref-row--active { background: var(--vscode-editor-selectionHighlightBackground, rgba(255,255,255,0.12)); }
 
 .cm-field { margin-bottom: 4px; }
 
 .cm-field .cm-editor { border-radius: 3px; }
-
-/* ─── Row insert button ─────────────────────────────────────────────────────── */
 
 /* ─── Display suggestions overlay ──────────────────────────────────────────── */
 
@@ -678,71 +532,235 @@ details > summary:hover { opacity: 0.8; }
   font-weight: 600;
 }
 
-/* Table-mode popup: 3-column grid wrapper rendered by CodeMirrorField via renderContainer.
-   Rows participate in this grid via display:contents. */
-.ref-display-suggestions__table {
-  display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, max-content) minmax(0, max-content);
+/* ─── Reference popup ───────────────────────────────────────────────────────── */
+
+.ref-popup {
+  position: fixed;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--vscode-editorWidget-background, var(--vscode-editor-background, #252526));
+  color: var(--vscode-editorWidget-foreground, var(--vscode-foreground, #cccccc));
+  border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, #454545));
+  border-radius: 3px;
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
 }
 
-.ref-display-suggestions__table > .ref-display-suggestion-item,
-.ref-display-suggestions__table > .ref-display-suggestion-item > .ref-suggestion-row {
-  display: contents;
+.ref-popup > * { flex-shrink: 0; }
+
+.ref-popup-input {
+  margin: 6px;
+  padding: 3px 6px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+  font: inherit;
+  outline: none;
+}
+.ref-popup-input:focus { border-color: var(--vscode-focusBorder); }
+
+.ref-popup-list { overflow-y: auto; max-height: 280px; }
+.ref-popup-section { padding: 4px 6px; }
+.ref-popup-heading {
+  padding: 4px 8px 2px;
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--vscode-descriptionForeground);
 }
 
-/* Per-cell box: padding/line-height move off the item wrapper (which is display:contents).
-   Cells scroll horizontally when their column has been shrunk below max-content;
-   scrollLeft is set programmatically by RefSuggestionRow's autoscroll-to-mark effect. */
-.ref-display-suggestions__table .ref-suggestion-row > * {
+.ref-popup-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 2px 8px;
   line-height: 22px;
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
-  white-space: nowrap;
-  overflow-x: auto;
 }
-
-.ref-display-suggestions__table .ref-suggestion-row > * { scrollbar-width: none; }
-.ref-display-suggestions__table .ref-suggestion-row > *::-webkit-scrollbar { display: none; }
-
-.ref-display-suggestions__table .ref-display-suggestion-item:hover > .ref-suggestion-row > * {
-  background: var(--vscode-list-hoverBackground);
-}
-.ref-display-suggestions__table .ref-display-suggestion-item--selected > .ref-suggestion-row > * {
+.ref-popup-row:hover { background: var(--vscode-list-hoverBackground); }
+.ref-popup-row--selected,
+.ref-popup-row--selected:hover {
   background: var(--vscode-quickInputList-focusBackground, var(--vscode-list-activeSelectionBackground, #094771));
-  color:      var(--vscode-quickInputList-focusForeground, var(--vscode-list-activeSelectionForeground, #ffffff));
+  color: var(--vscode-quickInputList-focusForeground, var(--vscode-list-activeSelectionForeground, #ffffff));
+}
+.ref-popup-row--static { cursor: default; }
+.ref-popup-row--static:hover { background: none; }
+.ref-popup-row--disabled { opacity: 0.75; }
+.ref-popup-select {
+  max-width: 40%;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  border: 1px solid var(--vscode-dropdown-border, transparent);
 }
 
-.ref-suggestion-key {
-  font-family: var(--vscode-editor-font-family, monospace);
-  color: var(--vscode-textPreformat-foreground, var(--vscode-foreground));
-  white-space: nowrap;
+.ref-popup-target { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; overflow: hidden; }
+.ref-popup-target-label { flex-shrink: 0; }
+.ref-popup-dim { opacity: 0.7; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ref-popup-name { margin-left: auto; flex-shrink: 0; max-width: 45%; text-overflow: ellipsis; }
+.ref-popup-count { margin-left: auto; opacity: 0.6; font-variant-numeric: tabular-nums; }
+.ref-popup-name + .ref-popup-count { margin-left: 6px; min-width: 2.5em; text-align: right; }
+.ref-popup-warning { color: var(--vscode-editorWarning-foreground, #cca700); font-weight: 600; }
+
+.ref-popup-rendered { color: #9b72d0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ref-popup-rendered--pending { opacity: 0.6; }
+.ref-popup-rendered--error { color: var(--vscode-errorForeground, #f48771); white-space: normal; }
+.ref-popup-link { color: #9b72d0; }
+
+.ref-popup-modes { display: flex; align-items: center; gap: 4px; padding: 4px 6px 0; }
+.ref-popup-mode {
+  padding: 2px 10px;
+  background: none;
+  color: inherit;
+  border: 1px solid var(--vscode-button-border, var(--vscode-widget-border, #454545));
+  border-radius: 2px;
+  cursor: pointer;
+  font: inherit;
 }
+.ref-popup-mode--on { background: var(--vscode-button-secondaryBackground, #3a3d41); }
+.ref-popup-mode:disabled { opacity: 0.5; cursor: default; }
+.ref-popup-filter { flex: 1; margin: 0 0 0 auto; }
 
-.ref-suggestion-target {
-  opacity: 0.85;
-  white-space: nowrap;
+.ref-popup-preview { display: flex; align-items: baseline; gap: 8px; border-top: 1px solid var(--vscode-widget-border, #454545); }
+.ref-popup-preview .ref-popup-heading { padding: 0; }
+.ref-popup-problem { color: var(--vscode-errorForeground, #f48771); white-space: normal; }
+.ref-popup-message { padding: 4px 8px; color: var(--vscode-descriptionForeground); white-space: normal; }
+
+.ref-popup-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--vscode-widget-border, #454545);
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
 }
-
-.ref-display-suggestions__table .ref-suggestion-target .entity-badge {
-  margin-right: 4px;
-  vertical-align: middle;
+.ref-popup-actions { display: flex; gap: 6px; padding: 4px 2px; }
+.ref-popup-btn {
+  padding: 2px 10px;
+  background: var(--vscode-button-secondaryBackground, #3a3d41);
+  color: var(--vscode-button-secondaryForeground, inherit);
+  border: none;
+  border-radius: 2px;
+  cursor: pointer;
+  font: inherit;
 }
-
-/* Rows sourced from other objects render italic so they're visually distinct
-   from current-object refs. font-style inherits through display: contents
-   row wrappers down to the three cell spans. */
-.ref-suggestion-row--other {
-  font-style: italic;
-}
-
-/* ─── Row insert button ─────────────────────────────────────────────────────── */
-
-.row-insert-btn {
+.ref-popup-btn--primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.ref-popup-btn:disabled { opacity: 0.5; cursor: default; }
+.ref-popup-icon-btn {
+  margin-left: auto;
   background: none;
   border: none;
-  padding: 0;
+  color: inherit;
   cursor: pointer;
-  font-size: 13px;
-  line-height: 1;
+  opacity: 0.7;
+  padding: 0 4px;
 }
-.row-insert-btn:hover { opacity: 0.7; }
+.ref-popup-icon-btn:hover { opacity: 1; }
+.ref-popup-icon-btn--next { margin-left: 0; }
+.ref-popup-group { padding: 2px 8px 0 16px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.ref-popup-link-btn {
+  margin: 2px 8px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--vscode-textLink-foreground, #3794ff);
+  cursor: pointer;
+  font: inherit;
+}
+.ref-popup-link-btn:hover { text-decoration: underline; }
+
+/* ─── Term popup ────────────────────────────────────────────────────────────── */
+
+.term-popup-fields {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 2px 8px;
+}
+.term-popup-label { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.term-popup-input { margin: 0; min-width: 0; }
+.term-popup-variants-heading { display: flex; justify-content: space-between; }
+.term-popup-columns { display: flex; gap: 8px; margin-right: 108px; text-transform: none; }
+.term-popup-variants { padding: 0 0 4px; }
+.term-popup-variant-line,
+.term-popup-case { display: flex; align-items: center; gap: 6px; padding: 1px 8px; }
+.term-popup-toggle { margin-left: 0; width: 16px; padding: 0; }
+.term-popup-word { flex: 1; }
+.term-popup-key { flex: 0 0 96px; font-size: 11px; white-space: nowrap; }
+.term-popup-check { margin: 0 10px; }
+.term-popup-cases { margin-left: 0; min-width: 4em; text-align: right; font-size: 11px; white-space: nowrap; }
+.term-popup-uses { margin-left: 0; min-width: 1.5em; text-align: right; }
+.term-popup-cases-list { padding: 0 0 4px 30px; }
+.term-popup-case .term-popup-input { flex: 1; }
+.term-popup-case .term-popup-suffix { flex: 0 0 70px; }
+.term-popup-select {
+  background: var(--vscode-dropdown-background, var(--vscode-input-background));
+  color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground));
+  border: 1px solid var(--vscode-dropdown-border, var(--vscode-input-border, transparent));
+  border-radius: 2px;
+  font: inherit;
+}
+.term-popup .ref-popup-message.ref-popup-warning { font-weight: normal; }
+.ref-popup-icon-btn:disabled { opacity: 0.3; cursor: default; }
+
+.yp-tip {
+  position: fixed;
+  z-index: 1000;
+  max-width: 420px;
+  padding: 3px 7px;
+  border: 1px solid var(--vscode-editorHoverWidget-border, #454545);
+  border-radius: 3px;
+  background: var(--vscode-editorHoverWidget-background, #252526);
+  color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+  font-family: var(--vscode-font-family);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+@keyframes yp-term-flash {
+  0%, 100% { background: transparent; }
+  50% { background: var(--vscode-inputValidation-errorBackground, rgba(241, 76, 76, 0.35)); }
+}
+.cm-yp-term.cm-yp-term-blocked {
+  border-radius: 2px;
+  outline: 1px solid var(--vscode-editorError-foreground, #f14c4c);
+  animation: yp-term-flash 0.3s ease-in-out 3;
+}
+
+.cm-yp-term-blocked-tip,
+.block-deletion-blocked {
+  max-width: 420px;
+  padding: 4px 8px;
+  border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-editorError-foreground, #f14c4c));
+  border-radius: 3px;
+  background: var(--vscode-editorHoverWidget-background, #252526);
+  color: var(--vscode-errorForeground, #f48771);
+  font-family: var(--vscode-font-family);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cm-yp-term-blocked-tip strong { font-weight: 600; }
+.cm-yp-term-blocked-show {
+  display: block;
+  margin-top: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 2px;
+  background: var(--vscode-button-secondaryBackground, #3a3d41);
+  color: var(--vscode-button-secondaryForeground, #ffffff);
+  font: inherit;
+  cursor: pointer;
+}
+.block-deletion-blocked { max-width: none; margin: 4px 10px; }
+.block-deletion-blocked ul { margin: 2px 0; padding-left: 18px; }
+.term-popup-files { margin: 0; padding: 0 8px 4px 26px; color: var(--vscode-descriptionForeground); }

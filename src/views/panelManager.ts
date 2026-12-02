@@ -22,6 +22,7 @@ export class PanelManager implements vscode.CustomReadonlyEditorProvider<vscode.
   private readonly _dirtyNodes = new Set<string>();
   private _previewNodeId: string | null = null;
   private _pendingFocusId: string | null = null;
+  private readonly _closeListeners: Array<(nodeId: string) => void> = [];
 
   constructor(
     private readonly _context: vscode.ExtensionContext,
@@ -106,6 +107,7 @@ export class PanelManager implements vscode.CustomReadonlyEditorProvider<vscode.
       this._dirtyNodes.delete(nodeId);
       if (this._previewNodeId === nodeId) this._previewNodeId = null;
       disposable.dispose();
+      for (const listener of this._closeListeners) listener(nodeId);
     });
   }
 
@@ -129,12 +131,22 @@ export class PanelManager implements vscode.CustomReadonlyEditorProvider<vscode.
     });
   }
 
-  promote(nodeId: string): void {
+  /** Takes the panel out of preview. The command acts on the active editor, which is the panel when the request comes from it. */
+  async promote(nodeId: string): Promise<void> {
     if (this._previewNodeId !== nodeId) return;
     this._previewNodeId = null;
     this._updateTitle(nodeId);
     if (!this._panels.has(nodeId)) return;
-    vscode.commands.executeCommand('workbench.action.keepEditor');
+    await vscode.commands.executeCommand('workbench.action.keepEditor');
+  }
+
+  onPanelClosed(listener: (nodeId: string) => void): void {
+    this._closeListeners.push(listener);
+  }
+
+  /** A notification to the panel of `nodeId` alone. */
+  notifyPanel(nodeId: string, method: string, params: unknown): void {
+    this._panels.get(nodeId)?.webview.postMessage({ kind: 'notification', method, params });
   }
 
   isDirty(nodeId: string): boolean {

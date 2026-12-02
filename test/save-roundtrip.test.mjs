@@ -12,8 +12,7 @@
 // where the old name-keyed carry-over dropped it.
 //
 // Alongside that it pins three neighbouring invariants: a proof's `terms` block
-// survives (the model has no `Proof.terms`, so an empty model must not be read as
-// "delete"), a slug the site build would reject is refused here rather than
+// survives, a slug the site build would reject is refused here rather than
 // written, and saving is idempotent.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -23,7 +22,7 @@ import path from 'node:path'
 import Module from 'node:module'
 import yaml from 'js-yaml'
 
-// handlers.js requires 'vscode', which only resolves inside the extension host.
+// The host bundle requires 'vscode', which only resolves inside the extension host.
 // Nothing under test touches it, so a bare stub is enough.
 const realLoad = Module._load
 Module._load = function (request, ...rest) {
@@ -33,11 +32,13 @@ Module._load = function (request, ...rest) {
 
 const {
   saveFromModel,
-  serializeRefs, updateModelRefs,
   serializeTerms, updateModelTerms,
   serializeBlocks, updateModelBlocks,
-} = await import('../out/handlers.js')
-const { loadContent } = await import('../out/content/loader.js')
+  loadContent,
+  referencesSection, referencesSectionFor,
+  heldReferences, heldReferenceItems, findReferenceTokens,
+} = await import('../out/test/host.js')
+const { rewrapContentFile } = await import('../out/content-writer.js')
 
 const NS = 'namespace.yaml'
 
@@ -66,38 +67,26 @@ slug: fejezet
 locale: hu
 title: Fejezet
 references:
-  a-definition:
-    display: "[definíció]"
-    target: definitions.proba-definicio
-  a-claim:
-    display: "[állítás]"
-    target: definitions.proba-definicio.claims.top-level-claim
-  a-proof:
-    display: "[bizonyítás]"
-    target: theorems.proba-tetel.proofs.proba-bizonyitas
-  a-remark:
-    display: "[megjegyzés]"
-    target: definitions.proba-definicio.remarks.proba-megjegyzes
-  a-remark-term:
-    display: "[megjegyzés-fogalom]"
-    target: definitions.proba-definicio.remarks.proba-megjegyzes.terms.remark-term
-  a-page:
-    display: "[Impresszum]"
-    target: pages.impresszum
-  a-book:
-    display: "[Könyv]"
-    target: books.konyv
-  a-url:
-    display: "Link"
-    target: https://example.org/x
-  a-mail:
-    display: "Mail"
-    target: mailto:hello@youproof.org
+  - { text: '[definíció]', target: definitions.proba-definicio }
+  - { text: '[állítás]', target: definitions.proba-definicio.claims.top-level-claim }
+  - { text: '[bizonyítás]', target: theorems.proba-tetel.proofs.proba-bizonyitas }
+  - { text: '[megjegyzés]', target: definitions.proba-definicio.remarks.proba-megjegyzes }
+  - { text: '[megjegyzés-fogalom]', target: definitions.proba-definicio.remarks.proba-megjegyzes.terms.remark-term }
+  - { text: '[Impresszum]', target: pages.impresszum }
+  - { text: '[Könyv]', target: books.konyv }
+  - { text: '[Link]', target: "https://example.org/x" }
+  - { text: '[Mail]', target: "mailto:hello@youproof.org" }
 prologue:
   - type: narrative
     content: >-
-      Lásd [a-definition], [a-claim], [a-proof], [a-remark], [a-remark-term],
-      [a-page], [a-book], [a-url], [a-mail].
+      Lásd [0], [1], [2], [3], [4],
+      [5], [6], [7], [8].
+  - type: embed
+    target: definitions.proba-definicio
+  - type: embed
+    target: theorems.proba-tetel.proofs.proba-bizonyitas
+  - type: embed
+    target: definitions.proba-definicio.remarks.proba-megjegyzes
 sections: []
 `)
 
@@ -108,18 +97,32 @@ name: proba-definicio
 slug: proba-definicio
 locale: hu
 title: Próba definíció
+claim-label: ring-axiom
 remarks:
   - proba-megjegyzes
 terms:
   first-term:
     slug: elso-fogalom
     display: "[első fogalom]"
-    canonical: első fogalom
+    default: elso-fogalom
+    variants:
+      elso-fogalom:
+        canonical: első fogalom
+        cases:
+          acc:
+            base: első fogalm
+            suffix: at
+      fogalom:
+        canonical: fogalom
+        synonym: true
   second-term:
     slug: masodik-fogalom
     display: "[második fogalom]"
-    canonical: második fogalom
-references: {}
+    default: masodik-fogalom
+    variants:
+      masodik-fogalom:
+        canonical: második fogalom
+references: []
 body:
   - type: narrative
     content: Bevezető [[first-term]] szöveg.
@@ -147,13 +150,13 @@ label: lemma
 proofs:
   - proba-bizonyitas
 remarks: []
-references: {}
+references: []
 body:
   - type: narrative
     content: Tétel szöveg.
 `)
 
-  // proof: terms + a claim, neither of which the model represents for a proof
+  // proof: terms + a claim
   w('proofs/proba-bizonyitas.yaml', `type: proof
 name: proba-bizonyitas
 locale: hu
@@ -162,8 +165,11 @@ terms:
   proof-term:
     slug: bizonyitas-fogalom
     display: "[bizonyítás-fogalom]"
-    canonical: bizonyítás-fogalom
-references: {}
+    default: bizonyitas-fogalom
+    variants:
+      bizonyitas-fogalom:
+        canonical: bizonyítás-fogalom
+references: []
 body:
   - type: narrative
     content: Bizonyítás szöveg.
@@ -180,8 +186,11 @@ terms:
   remark-term:
     slug: megjegyzes-fogalom
     display: "[megjegyzés-fogalom]"
-    canonical: megjegyzés-fogalom
-references: {}
+    default: megjegyzes-fogalom
+    variants:
+      megjegyzes-fogalom:
+        canonical: megjegyzés-fogalom
+references: []
 body:
   - type: narrative
     content: Megjegyzés szöveg.
@@ -204,7 +213,7 @@ function saveAll(root) {
 
 /**
  * The same, but through the FULL webview round trip that Ctrl+S goes through:
- * every block, term and reference is serialized out to the panel and fed straight
+ * every block and term is serialized out to the panel and fed straight
  * back, untouched. Saving an unedited node this way must be a no-op.
  *
  * Whole-object, not references alone, because the wire is a WHITELIST in both
@@ -227,7 +236,6 @@ function saveAllThroughPanel(root) {
       }
     }
     if (Array.isArray(obj.terms)) updateModelTerms(obj, serializeTerms(obj.terms), content.idToObject)
-    updateModelRefs(obj, serializeRefs(obj.references ?? []), content.idToObject)
     saveFromModel(id, content)
     files[path.relative(root, fp)] = readFileSync(fp, 'utf8')
   }
@@ -260,14 +268,14 @@ test('entity, claim and term slugs survive a save', () => {
   assert.equal(thm.slug, 'proba-tetel')
 })
 
-test('a proof keeps its terms block, which the model does not represent', () => {
+test('a proof keeps its terms block through a save', () => {
   const root = fixture()
   const files = saveAll(root)
   const proof = doc(files[path.join('knowledge-base', 'proba', 'proofs', 'proba-bizonyitas.yaml')])
 
   assert.ok(proof.terms, 'terms block must not be deleted')
   assert.equal(proof.terms['proof-term'].slug, 'bizonyitas-fogalom')
-  assert.equal(proof.terms['proof-term'].canonical, 'bizonyítás-fogalom')
+  assert.equal(proof.terms['proof-term'].variants['bizonyitas-fogalom'].canonical, 'bizonyítás-fogalom')
   assert.ok(!('slug' in proof), 'a proof has no slug, and a save must not invent one')
   assert.equal(claims(proof.body)[0].slug, 'bizonyitas-allitas')
 })
@@ -365,7 +373,7 @@ test('a term slug survives the webview round trip', () => {
   const { content, id, obj } = nodeFor(root, DEF_REL)
   const incoming = obj.terms.map((t) => ({
     id: t.id, name: t.name, slug: t.slug, display: t.display,
-    canonical: t.canonical, synonyms: t.synonyms,
+    default: t.default, variants: t.variants,
   }))
   incoming.find((t) => t.name === 'first-term').slug = 'atirt-fogalom'
   updateModelTerms(obj, incoming, content.idToObject)
@@ -473,105 +481,346 @@ test('a claim and a term on one node MAY share a slug', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Reference targets
+// References
+//
+// The editor reads each file's `references` list with the site build's reader and
+// can't edit references yet, so a save writes the list back exactly as it was
+// loaded and leaves the `[i]` tokens in the text as they are. A keyed dictionary,
+// the format the list replaced, is refused like a `labels` block.
 // ---------------------------------------------------------------------------
 
-const chapterDoc = (files) =>
-  doc(files[path.join('books', 'konyv', 'resz', 'fejezet', 'chapter.yaml')])
+const CHAPTER_REL = path.join('books', 'konyv', 'resz', 'fejezet', 'chapter.yaml')
+const chapterDoc = (files) => doc(files[CHAPTER_REL])
+const chapterOf = (content) => [...content.idToObject.values()].find((o) => o.type === 'chapter')
 
-test('a resolvable target is rewritten as the same fully qualified name', () => {
+test('a save that changes no data keeps the file byte for byte, folded as it is', () => {
   const root = fixture()
-  const refs = chapterDoc(saveAll(root)).references
-  // Rebuilt from the object graph, not echoed — which is what lets a path follow a
-  // rename. Landing on the identical string is the point.
-  assert.equal(refs['a-definition'].target, 'definitions.proba-definicio')
-  assert.equal(refs['a-claim'].target, 'definitions.proba-definicio.claims.top-level-claim')
-  assert.equal(refs['a-proof'].target, 'theorems.proba-tetel.proofs.proba-bizonyitas')
-  // A remark, and a term inside one. The owner search behind these has to skip the
-  // NAMESPACE, which also lists every remark in its folder — picking the namespace
-  // ends the walk on a segment the grammar has no name for, and the target is then
-  // written back as no target at all.
-  assert.equal(refs['a-remark'].target, 'definitions.proba-definicio.remarks.proba-megjegyzes')
-  assert.equal(refs['a-remark-term'].target,
-    'definitions.proba-definicio.remarks.proba-megjegyzes.terms.remark-term')
+  const file = path.join(root, CHAPTER_REL)
+  const before = readFileSync(file, 'utf8')
+  assert.match(before, /\[4\],\n      \[5\]/, 'the fixture folds the prologue short of 120 columns')
+  for (const save of [saveAll, saveAllThroughPanel]) assert.equal(save(root)[CHAPTER_REL], before, save.name)
 })
 
-test('an external target survives, including a scheme with no slashes', () => {
+test('a save that changes the data rewrites the file, folded at 120 columns', () => {
   const root = fixture()
-  const refs = chapterDoc(saveAll(root)).references
-  assert.equal(refs['a-url'].target, 'https://example.org/x')
-  // `mailto:` has no `//`, which is why the internal/external test is a scheme test.
-  assert.equal(refs['a-mail'].target, 'mailto:hello@youproof.org')
+  const { content, id, obj } = nodeFor(root, CHAPTER_REL)
+  obj.prologue[0].content = obj.prologue[0].content.replace('Lásd', 'Lásd még')
+  saveFromModel(id, content)
+  const after = readFileSync(path.join(root, CHAPTER_REL), 'utf8')
+  assert.match(after, /content: Lásd még \[0\], \[1\], \[2\], \[3\], \[4\], \[5\], \[6\], \[7\], \[8\]\.\n/)
 })
 
-test('a target this editor cannot model survives a save', () => {
-  // The regression this exists for: the editor loads only books and the knowledge
-  // base, so an article/page/landing/book reference has nothing to resolve to. It
-  // used to load as an empty external and be written back with NO target at all —
-  // silently deleting it. Verified against the real content: 13 such references
-  // exist today.
+// A multi-line string with one line past the dump's width is folded by js-yaml, and a
+// folded block needs a blank line between the formula's lines to keep them apart.
+const LONG_LINE = Array.from({ length: 14 }, (_, i) => `a_{${i}} + b_{${i}}`).join(' + ') + ' = c'
+const FORMULA_THEOREM = `type: theorem
+name: proba-tetel
+slug: proba-tetel
+locale: hu
+title: Próba tétel
+label: lemma
+proofs:
+  - proba-bizonyitas
+remarks: []
+references: []
+body:
+  - type: formula
+    content: |-
+      x = y \\\\
+      ${LONG_LINE}
+  - type: claim
+    name: formula-claim
+    slug: formula-allitas
+    content: Állítás.
+    formula: |-
+      u = v \\\\
+      ${LONG_LINE}
+  - type: subsection
+    title: Alszakasz
+    blocks:
+      - type: formula
+        content: |-
+          p = q \\\\
+          ${LONG_LINE}
+`
+const THEOREM_REL = path.join('knowledge-base', 'proba', 'theorems', 'proba-tetel.yaml')
+
+function formulaFixture() {
   const root = fixture()
-  const refs = chapterDoc(saveAll(root)).references
-  assert.equal(refs['a-page'].target, 'pages.impresszum', 'a page reference must not be dropped')
-  assert.equal(refs['a-book'].target, 'books.konyv', 'a book reference must not be dropped')
+  writeFileSync(path.join(root, THEOREM_REL), FORMULA_THEOREM)
+  return root
+}
+
+test('editing a multi-line formula keeps it a literal block, its long line whole', () => {
+  assert.ok(LONG_LINE.length > 120)
+  const root = formulaFixture()
+  const { content, id, obj } = nodeFor(root, THEOREM_REL)
+  const [formula, claim, subsection] = obj.body
+  formula.content = formula.content.replace('x = y', 'x = z')
+  claim.formula = claim.formula.replace('u = v', 'u = w')
+  subsection.blocks[0].content = subsection.blocks[0].content.replace('p = q', 'p = r')
+  saveFromModel(id, content)
+  const after = readFileSync(path.join(root, THEOREM_REL), 'utf8')
+  assert.equal(after, FORMULA_THEOREM.replace('x = y', 'x = z').replace('u = v', 'u = w').replace('p = q', 'p = r'))
 })
 
-test('a reference target is never silently dropped', () => {
+test('a save or a rewrap of an unchanged multi-line formula keeps the file byte for byte', () => {
+  const root = formulaFixture()
+  for (const save of [saveAll, saveAllThroughPanel]) assert.equal(save(root)[THEOREM_REL], FORMULA_THEOREM, save.name)
+  assert.equal(rewrapContentFile(FORMULA_THEOREM), FORMULA_THEOREM)
+})
+
+test('a rewrap writes a folded multi-line formula back as a literal block, its long line not folded', () => {
+  const fold = LONG_LINE.indexOf(' ', 60)
+  const folded = FORMULA_THEOREM.replace(`    content: |-\n      x = y \\\\\n      ${LONG_LINE}\n`,
+    `    content: >-\n      x = y \\\\\n\n      ${LONG_LINE.slice(0, fold)}\n      ${LONG_LINE.slice(fold + 1)}\n`)
+  assert.notEqual(folded, FORMULA_THEOREM)
+  assert.deepEqual(yaml.load(folded), yaml.load(FORMULA_THEOREM))
+  assert.equal(rewrapContentFile(folded), FORMULA_THEOREM)
+})
+
+test('a list value is plain where YAML reads it back as the same text, a leading digit included, and quoted otherwise', () => {
+  const line = (value) => referencesSectionFor([{ variant: value, target: 'x' }]).split('\n')[1]
+  assert.equal(line('0-egesz-szam'), '  - { variant: 0-egesz-szam, target: x }')
+  assert.equal(line('3 pont'), '  - { variant: 3 pont, target: x }')
+  for (const value of ['1', '2.5', '2026-12-02', 'on', 'n']) assert.equal(line(value), `  - { variant: '${value}', target: x }`)
+})
+
+test('the references section is the key and its lines, up to the next top-level key', () => {
+  const list = "references:\n  - { text: '[a]', target: definitions.a }\n  - { text: '[b]', target: definitions.b }\n"
+  assert.equal(referencesSection(`type: section\n${list}body: []\n`), list)
+  assert.equal(referencesSection(`type: section\n${list}\n\nbody: []\n`), list, 'trailing blank lines belong to no key')
+  assert.equal(referencesSection(`type: section\n${list.trimEnd()}`), list, 'a list at the end of the file')
+  assert.equal(referencesSection('references: []\nbody: []\n'), 'references: []\n')
+  assert.equal(referencesSection('references:\n- { text: a, target: definitions.a }\nbody: []\n'),
+    'references:\n- { text: a, target: definitions.a }\n', 'items at the indentation of the key')
+  assert.equal(referencesSection('type: section\nbody: []\n'), null)
+})
+
+test('the references list and its tokens are written back byte for byte', () => {
   const root = fixture()
-  const refs = chapterDoc(saveAll(root)).references
-  for (const [key, entry] of Object.entries(refs)) {
-    assert.ok(entry.target, `reference '${key}' lost its target`)
+  const file = path.join(root, CHAPTER_REL)
+  const before = readFileSync(file, 'utf8')
+  for (const save of [saveAll, saveAllThroughPanel]) {
+    const after = save(root)[CHAPTER_REL]
+    assert.equal(referencesSection(after), referencesSection(before), save.name)
+    assert.equal(doc(after).prologue[0].content, doc(before).prologue[0].content, save.name)
   }
 })
 
-test('a file with an unmigrated target refuses to save, rather than dropping it', () => {
-  // The window this guards: between the editor learning path targets and the
-  // content being migrated to them, every target in the content is still a
-  // composite object this editor cannot write back. Skipping it would delete it on
-  // save -- which is exactly what happened once, and what this refuses to repeat.
+test('each token holds the item it cites, and the text holds no index', () => {
+  const content = loadContent(fixture(), 'hu')
+  const chapter = chapterOf(content)
+  const file = doc(readFileSync(chapter.filePath, 'utf8'))
+  assert.equal(chapter.references.isDictionary, false)
+  assert.deepEqual(chapter.references.saved, file.references)
+  assert.deepEqual(heldReferences(chapter), file.references)
+  assert.deepEqual(heldReferenceItems(chapter)[0], { text: '[definíció]', targets: [{
+    type: 'definition', name: 'proba-definicio', fqn: 'definitions.proba-definicio', parentFqn: '', parentKind: null,
+  }] })
+  const text = chapter.prologue[0].content
+  assert.doesNotMatch(text, /\[\d+\]/)
+  assert.deepEqual(findReferenceTokens(text).map((t) => t.item), file.references)
+})
+
+test('tokens are read in the order the site renders the text, through a figure caption, a quote and a details title', () => {
   const root = fixture()
-  const legacy = path.join(root, 'books', 'konyv', 'resz', 'fejezet', 'chapter.yaml')
-  writeFileSync(legacy, `type: chapter
+  const chapterDir = path.join(root, 'books', 'konyv', 'resz', 'fejezet')
+  const chapterFile = path.join(chapterDir, 'chapter.yaml')
+  writeFileSync(chapterFile, readFileSync(chapterFile, 'utf8').replace('sections: []\n', 'sections:\n  - szakasz\n'))
+  const sectionFile = path.join(chapterDir, '01-szakasz.yaml')
+  writeFileSync(sectionFile, `type: section
+name: szakasz
+slug: szakasz
+locale: hu
+title: Szakasz
+references:
+  - { text: '[a]', target: definitions.proba-definicio }
+  - { text: '[b]', target: definitions.proba-definicio }
+  - { text: '[c]', target: definitions.proba-definicio }
+  - { text: '[d]', target: definitions.proba-definicio }
+  - { text: '[e]', target: definitions.proba-definicio }
+  - { text: '[f]', target: definitions.proba-definicio }
+body:
+  - type: narrative
+    content: Előbb [0], és $[0]_3$ nem hivatkozás.
+  - type: figure
+    src: abra.png
+    caption: Ábra [1] felirata.
+  - type: quote
+    lead-in: Idézet előtt [2].
+    quote: Az idézet [3].
+  - type: details
+    title: Részletek [4]
+    blocks:
+      - type: narrative
+        content: Benne **[5]**.
+`)
+  const before = readFileSync(sectionFile, 'utf8')
+  const content = loadContent(root, 'hu')
+  const id = content.filePathToId.get(sectionFile)
+  const section = content.idToObject.get(id)
+  assert.deepEqual(heldReferences(section), doc(before).references)
+  assert.match(section.body[0].content, /\$\[0\]_3\$/, 'an index inside $...$ stays as it is')
+  saveFromModel(id, content)
+  const after = readFileSync(sectionFile, 'utf8')
+  assert.equal(referencesSection(after), referencesSection(before))
+  assert.deepEqual(doc(after).body, doc(before).body)
+})
+
+test('an item the reader cannot read is kept in the list, and saving keeps it', () => {
+  const root = fixture()
+  const file = path.join(root, CHAPTER_REL)
+  writeFileSync(file, readFileSync(file, 'utf8')
+    .replace('prologue:\n', '  - { target: theorems.proba-tetel.proofs.proba-bizonyitas.claims.proof-claim }\nprologue:\n')
+    .replace('[8].', '[8], [9].'))
+  const before = readFileSync(file, 'utf8')
+  const content = loadContent(root, 'hu')
+  const chapter = chapterOf(content)
+  assert.equal(heldReferences(chapter).length, 10)
+  assert.equal(heldReferenceItems(chapter)[9], undefined, 'neither display nor text')
+  saveFromModel(chapter.id, content)
+  assert.equal(referencesSection(readFileSync(file, 'utf8')), referencesSection(before))
+})
+
+test('a file with a references dictionary refuses to save, and the file is left untouched', () => {
+  const root = fixture()
+  const file = path.join(root, CHAPTER_REL)
+  writeFileSync(file, `type: chapter
 name: fejezet
 slug: fejezet
 locale: hu
 title: Fejezet
 references:
-  old-shape:
+  a-definition:
     display: "[definíció]"
+    target: definitions.proba-definicio
+prologue:
+  - type: narrative
+    content: Lásd [a-definition].
+sections: []
+`)
+  const before = readFileSync(file, 'utf8')
+  const content = loadContent(root, 'hu')
+  const chapter = chapterOf(content)
+  assert.equal(chapter.references.isDictionary, true)
+  assert.deepEqual(heldReferences(chapter), [])
+  assert.equal(chapter.prologue[0].content, 'Lásd [a-definition].', 'a token of the dictionary stays as it is')
+  assert.throws(() => saveFromModel(chapter.id, content), /still has a 'references' dictionary/)
+  assert.equal(readFileSync(file, 'utf8'), before, 'nothing was written')
+})
+
+// ---------------------------------------------------------------------------
+// Embed targets
+// ---------------------------------------------------------------------------
+
+const embedTargets = (files) =>
+  chapterDoc(files).prologue.filter((b) => b.type === 'embed').map((b) => b.target)
+
+test('an embed target is rewritten as the same fully qualified name, saving through the panel', () => {
+  // On the wire an embed target is only an ID, so the path is rebuilt by walking
+  // the object graph. The owner search behind a remark has to skip the NAMESPACE,
+  // which also lists every remark in its folder: picking the namespace ends the
+  // walk on a segment the grammar has no name for, and the target is then written
+  // back as no target at all.
+  const authored = [
+    'definitions.proba-definicio',
+    'theorems.proba-tetel.proofs.proba-bizonyitas',
+    'definitions.proba-definicio.remarks.proba-megjegyzes',
+  ]
+  assert.deepEqual(embedTargets(saveAll(fixture())), authored)
+  assert.deepEqual(embedTargets(saveAllThroughPanel(fixture())), authored)
+})
+
+const UNRESOLVED = [
+  'definitions.nincs-ilyen',
+  'theorems.proba-tetel.proofs.nincs-ilyen',
+  'theorems.proba-tetel.proofs.proba-bizonyitas.claims.proof-claim',
+]
+
+/** The fixture chapter with embeds the editor can't resolve, at the top level and nested in a subsection and a details block. */
+function unresolvedEmbedFixture() {
+  const root = fixture()
+  const file = path.join(root, CHAPTER_REL)
+  writeFileSync(file, `type: chapter
+name: fejezet
+slug: fejezet
+locale: hu
+title: Fejezet
+prologue:
+  - type: embed
+    target: ${UNRESOLVED[0]}
+  - type: subsection
+    title: Al
+    blocks:
+      - type: embed
+        target: ${UNRESOLVED[1]}
+  - type: details
+    title: Részletek
+    blocks:
+      - type: embed
+        target: ${UNRESOLVED[2]}
+sections: []
+`)
+  return root
+}
+
+const allEmbedTargets = (blocks) =>
+  (blocks ?? []).flatMap((b) => (b.type === 'embed' ? [b.target] : allEmbedTargets(b.blocks)))
+
+test('an embed target the editor cannot resolve is saved as authored, through the panel too', () => {
+  for (const save of [saveAll, saveAllThroughPanel]) {
+    const saved = chapterDoc(save(unresolvedEmbedFixture()))
+    assert.deepEqual(allEmbedTargets(saved.prologue), UNRESOLVED, save.name)
+  }
+})
+
+test('an unresolved embed target survives a second save through the panel', () => {
+  const root = unresolvedEmbedFixture()
+  const content = loadContent(root, 'hu')
+  const chapter = [...content.idToObject.values()].find((o) => o.type === 'chapter')
+  for (let i = 0; i < 2; i++) {
+    chapter.prologue = updateModelBlocks(serializeBlocks(chapter.prologue), chapter, content.idToObject)
+    saveFromModel(chapter.id, content)
+  }
+  assert.deepEqual(allEmbedTargets(doc(readFileSync(path.join(root, CHAPTER_REL), 'utf8')).prologue), UNRESOLVED)
+})
+
+test('an embed target picked or cleared in the panel replaces the authored one', () => {
+  const root = unresolvedEmbedFixture()
+  const content = loadContent(root, 'hu')
+  const chapter = [...content.idToObject.values()].find((o) => o.type === 'chapter')
+  const definition = [...content.idToObject.values()].find((o) => o.type === 'definition' && o.name === 'proba-definicio')
+  const wire = serializeBlocks(chapter.prologue)
+  Object.assign(wire[0], { targetType: 'definition', targetId: definition.id })
+  Object.assign(wire[1].blocks[0], { targetType: '', targetId: '' })
+  chapter.prologue = updateModelBlocks(wire, chapter, content.idToObject)
+  saveFromModel(chapter.id, content)
+  const saved = doc(readFileSync(path.join(root, CHAPTER_REL), 'utf8')).prologue
+  assert.equal(saved[0].target, 'definitions.proba-definicio', 'a picked target is written as its own path')
+  assert.equal(saved[1].blocks[0].target, undefined, 'a cleared target is removed')
+  assert.equal(saved[2].blocks[0].target, UNRESOLVED[2], 'an untouched one is kept')
+})
+
+test('a file with an unmigrated embed target refuses to save, rather than dropping it', () => {
+  const root = fixture()
+  const file = path.join(root, CHAPTER_REL)
+  writeFileSync(file, `type: chapter
+name: fejezet
+slug: fejezet
+locale: hu
+title: Fejezet
+prologue:
+  - type: embed
     target:
       type: definition
       namespace: /proba
       name: proba-definicio
-prologue: []
 sections: []
 `)
   const content = loadContent(root, 'hu')
-  const id = content.filePathToId.get(legacy)
-  assert.throws(() => saveFromModel(id, content), /cannot write back|Saving would delete/)
-  // And the file on disk is untouched, which is the point.
-  assert.match(readFileSync(legacy, 'utf8'), /type: definition/)
-})
-
-test('a reference target is never silently dropped, saving through the panel', () => {
-  // The regression this exists for: on the wire a target is only an ID, so the
-  // authored path is gone by the time the file is written and every target has to
-  // be rebuilt by walking the object graph. A remark target could not be — the walk
-  // found the namespace that lists the remark instead of the definition that owns
-  // it — so opening a file and pressing Ctrl+S deleted it. 98 files in the content
-  // repo carry such a target.
-  const root = fixture()
-  for (const [rel, text] of Object.entries(saveAllThroughPanel(root))) {
-    for (const [key, entry] of Object.entries(doc(text).references ?? {})) {
-      assert.ok(entry.target, `${rel}: reference '${key}' lost its target`)
-    }
-  }
-})
-
-test('saving through the panel writes the same paths as saving from the model', () => {
-  const direct = chapterDoc(saveAll(fixture())).references
-  const panel  = chapterDoc(saveAllThroughPanel(fixture())).references
-  assert.deepEqual(panel, direct)
+  assert.throws(() => saveFromModel(chapterOf(content).id, content), /cannot write back|Saving would delete/)
+  assert.match(readFileSync(file, 'utf8'), /type: definition/)
 })
 
 // ---------------------------------------------------------------------------
@@ -623,4 +872,69 @@ test('a file with a labels block refuses to save, and the file is left untouched
   assert.equal(obj.label, undefined)
   assert.throws(() => saveFromModel(id, content), /still has a 'labels' block/)
   assert.equal(readFileSync(file, 'utf8'), before, 'nothing was written')
+})
+
+// ---------------------------------------------------------------------------
+// Claim nouns
+//
+// A definition, theorem or remark names the noun of its claims with
+// `claim-label`, absent for the claim default. A proof holds no claims, so the
+// editor doesn't model it there and leaves what the file has.
+// ---------------------------------------------------------------------------
+
+test('a claim label is read into the model and survives a save byte for byte', () => {
+  const root = fixture()
+  const before = readFileSync(path.join(root, DEF_REL), 'utf8')
+  assert.equal(nodeFor(root, DEF_REL).obj.claimLabel, 'ring-axiom')
+  assert.equal(saveAll(root)[DEF_REL], before)
+  assert.equal(saveAllThroughPanel(root)[DEF_REL], before)
+})
+
+test('a claim label keeps its place when another change rewrites the file', () => {
+  const root = fixture()
+  const { content, id, obj } = nodeFor(root, DEF_REL)
+  obj.body[0].content = 'Átírt [[first-term]] szöveg.'
+  saveFromModel(id, content)
+  const keys = Object.keys(readDef(root))
+  assert.equal(keys[keys.indexOf('title') + 1], 'claim-label')
+})
+
+test('choosing the default claim noun removes claim-label from the file', () => {
+  const root = fixture()
+  const { content, id, obj } = nodeFor(root, DEF_REL)
+  delete obj.claimLabel
+  saveFromModel(id, content)
+  assert.ok(!('claim-label' in readDef(root)))
+})
+
+test('a newly set claim label is written right after label', () => {
+  const root = fixture()
+  const { content, id, obj } = nodeFor(root, THM_REL)
+  obj.claimLabel = 'group-axiom'
+  saveFromModel(id, content)
+  const thm = doc(readFileSync(path.join(root, THM_REL), 'utf8'))
+  assert.equal(thm['claim-label'], 'group-axiom')
+  const keys = Object.keys(thm)
+  assert.equal(keys[keys.indexOf('label') + 1], 'claim-label')
+})
+
+test('a claim label the registry does not know is kept as the file has it', () => {
+  const root = fixture()
+  const file = path.join(root, DEF_REL)
+  writeFileSync(file, readFileSync(file, 'utf8').replace('claim-label: ring-axiom', 'claim-label: no-such-noun'))
+  const before = readFileSync(file, 'utf8')
+  assert.equal(nodeFor(root, DEF_REL).obj.claimLabel, 'no-such-noun')
+  assert.equal(saveAllThroughPanel(root)[DEF_REL], before)
+})
+
+test('a claim label on a proof is not modelled, and a save leaves it in the file', () => {
+  const root = fixture()
+  const rel = path.join('knowledge-base', 'proba', 'proofs', 'proba-bizonyitas.yaml')
+  const file = path.join(root, rel)
+  writeFileSync(file, readFileSync(file, 'utf8').replace('locale: hu\n', 'locale: hu\nclaim-label: ring-axiom\n'))
+  const { content, id, obj } = nodeFor(root, rel)
+  assert.equal(obj.claimLabel, undefined)
+  obj.body[0].content = 'Átírt bizonyítás.'
+  saveFromModel(id, content)
+  assert.equal(doc(readFileSync(file, 'utf8'))['claim-label'], 'ring-axiom')
 })

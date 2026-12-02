@@ -11,15 +11,15 @@ export default function FormulaBlock({ block, onBlockChange }: Props) {
   return (
     <>
       <Field label="Lead-in">
-        <CodeMirrorField value={block.leadIn ?? ''} bracketAutocomplete
+        <CodeMirrorField readsReferences value={block.leadIn ?? ''} bracketAutocomplete
           onChange={v => onBlockChange({ ...block, leadIn: v })} />
       </Field>
       <Field label="Content">
-        <CodeMirrorField value={block.content} multiline
+        <CodeMirrorField value={block.content} multiline readsReferences={false}
           onChange={v => onBlockChange({ ...block, content: v })} />
       </Field>
       <Field label="Lead-out">
-        <CodeMirrorField value={block.leadOut ?? ''} bracketAutocomplete
+        <CodeMirrorField readsReferences value={block.leadOut ?? ''} bracketAutocomplete
           onChange={v => onBlockChange({ ...block, leadOut: v })} />
       </Field>
     </>

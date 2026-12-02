@@ -3,7 +3,7 @@
   "publisher": "youproof.org",
   "displayName": "YouProof Editor",
   "description": "Sidebar explorer for YouProof mathematical content YAML files",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/youproof-org/editor.git"
@@ -60,7 +60,7 @@
         },
         "youproof.servicesRoot": {
           "type": "string",
-          "description": "Path to a services checkout, read for its locales (apps/website/lib/i18n/locales.json) and entity label registry (apps/website/lib/i18n/entity-labels.json). Absolute, or relative to the workspace root. Defaults to a services folder beside the content repo."
+          "description": "Path to a services checkout, read for its locales (apps/website/lib/i18n/locales.json) and label registry (apps/website/lib/i18n/labels.json). Absolute, or relative to the workspace root. Defaults to a services folder beside the content repo."
         },
         "youproof.defaultLocale": {
           "type": "string",
@@ -70,14 +70,17 @@
     }
   },
   "scripts": {
-    "build": "tsc -p ./ && esbuild media/src/sidebar/index.tsx --bundle --outfile=media/panel.js --platform=browser --format=iife --jsx=automatic --sourcemap && esbuild media/src/editor/index.tsx --bundle --outfile=media/editor.js --platform=browser --format=iife --jsx=automatic --sourcemap",
+    "typecheck": "node scripts/typecheck.js",
+    "build": "node scripts/typecheck.js && node scripts/build.js",
     "release": "node scripts/release.js",
-    "test": "tsc -p ./ && node --test \"test/*.test.mjs\""
+    "test": "node scripts/typecheck.js && node scripts/build.js --tests && node --test \"test/*.test.mjs\"",
+    "test:ui": "node scripts/build.js --tests && node --test --test-concurrency=1 \"test/ui/*.ui.test.mjs\""
   },
   "devDependencies": {
     "@codemirror/commands": "^6.0.0",
     "@codemirror/state": "^6.0.0",
     "@codemirror/view": "^6.0.0",
+    "@playwright/test": "1.62.1",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^20.0.0",
     "@types/react": "^18.0.0",

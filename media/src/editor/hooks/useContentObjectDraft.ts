@@ -7,6 +7,7 @@ import type {
   GetContentObjectResponse,
   SetContentObjectDirtyRequest,
 } from '../../shared/types';
+import { holdTerms } from '../termDraft';
 
 interface Params {
   nodeId:        string;
@@ -19,6 +20,7 @@ export function useContentObjectDraft({ nodeId, setSelectedId }: Params) {
   const [targetObjects, setTargetObjects] = useState<Record<string, ContentTargetObject>>({});
   const [error, setError]                 = useState<string | null>(null);
   const [isDirty, setIsDirty]             = useState(false);
+  const [loadedTermIds, setLoadedTermIds] = useState<ReadonlySet<string>>(() => new Set());
   const isDirtyRef        = useRef(false);
   const draftRef          = useRef(draft);
   draftRef.current        = draft;
@@ -29,7 +31,8 @@ export function useContentObjectDraft({ nodeId, setSelectedId }: Params) {
     if (!nodeId) { setError('No node ID'); return; }
     client.request<GetContentObjectResponse>('getContentObject', { id: nodeId } as GetContentObjectRequest)
       .then(data => {
-        setDraft(data.contentObject);
+        setLoadedTermIds(new Set('terms' in data.contentObject ? data.contentObject.terms.map((term) => term.id) : []));
+        setDraft(holdTerms(data.contentObject));
         setTargetObjects(data.targetObjects);
         setSelectedId(data.contentObject.selectedId);
       })
@@ -50,5 +53,6 @@ export function useContentObjectDraft({ nodeId, setSelectedId }: Params) {
     error, setError,
     isDirty, setIsDirty, isDirtyRef,
     markDirty,
+    loadedTermIds,
   };
 }

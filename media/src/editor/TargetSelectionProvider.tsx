@@ -4,7 +4,7 @@ import { useTargetSelection } from './hooks/useTargetSelection';
 import type { ContentObjectData, ContentTargetObject } from '../shared/types';
 
 interface Props {
-  draftRef:         React.MutableRefObject<ContentObjectData | null>;
+  nodeId:           string;
   setDraft:         Dispatch<SetStateAction<ContentObjectData | null>>;
   setTargetObjects: Dispatch<SetStateAction<Record<string, ContentTargetObject>>>;
   markDirty:        () => void;
@@ -13,24 +13,24 @@ interface Props {
 }
 
 export default function TargetSelectionProvider({
-  draftRef, setDraft, setTargetObjects, markDirty, targetObjects, children,
+  nodeId, setDraft, setTargetObjects, markDirty, targetObjects, children,
 }: Props) {
   const {
     selectingSelectorId,
-    handleRefTargetChange,
     handleBeginSelectTarget,
     handleEndSelectTarget,
+    handleTargetSelected,
     handleOpenTarget,
-  } = useTargetSelection({ draftRef, setDraft, setTargetObjects, markDirty });
+  } = useTargetSelection({ nodeId, setDraft, setTargetObjects, markDirty });
 
   const value = useMemo(() => ({
     targetObjects,
     selectingSelectorId,
     onBeginSelectTarget: handleBeginSelectTarget,
     onEndSelectTarget:   handleEndSelectTarget,
+    onTargetSelected:    handleTargetSelected,
     onOpenTarget:        handleOpenTarget,
-    onRefTargetChange:   handleRefTargetChange,
-  }), [targetObjects, selectingSelectorId, handleBeginSelectTarget, handleEndSelectTarget, handleOpenTarget, handleRefTargetChange]);
+  }), [targetObjects, selectingSelectorId, handleBeginSelectTarget, handleEndSelectTarget, handleTargetSelected, handleOpenTarget]);
 
   return <TargetSelectionContext.Provider value={value}>{children}</TargetSelectionContext.Provider>;
 }
