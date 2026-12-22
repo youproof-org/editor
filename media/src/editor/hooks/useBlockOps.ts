@@ -5,6 +5,7 @@ import {
   deleteBlock as deleteBlockInArray,
 } from '../blocks/blockMove';
 import { captureBlockRects, runFlipFromRects } from '../flipAnimation';
+import { blockFieldsOf, blocksOf } from '../draftFields';
 import type { ContentObjectData } from '../../shared/types';
 
 interface Params {
@@ -27,15 +28,11 @@ export function useBlockOps({ draft, setDraft, markDirty }: Params) {
     flipPendingRef.current = captureBlockRects();
     setDraft(prev => {
       if (!prev) return prev;
-      if (prev.type === 'chapter') {
-        for (const f of ['abstract', 'prerequisiteWarning', 'prologue', 'epilogue'] as const) {
-          const next = moveBlockInArray(prev[f], blockId, direction);
-          if (next) return { ...prev, [f]: next };
-        }
-        return prev;
+      for (const f of blockFieldsOf(prev)) {
+        const next = moveBlockInArray(blocksOf(prev, f), blockId, direction);
+        if (next) return { ...prev, [f]: next };
       }
-      const next = moveBlockInArray(prev.body, blockId, direction);
-      return next ? { ...prev, body: next } : prev;
+      return prev;
     });
     markDirty();
   }, [markDirty]);
@@ -48,28 +45,18 @@ export function useBlockOps({ draft, setDraft, markDirty }: Params) {
     flipPendingRef.current = captureBlockRects();
     setDraft(prev => {
       if (!prev) return prev;
-      if (prev.type === 'chapter') {
-        for (const f of ['abstract', 'prerequisiteWarning', 'prologue', 'epilogue'] as const) {
-          const next = deleteBlockInArray(prev[f], blockId);
-          if (next) return { ...prev, [f]: next };
-        }
-        return prev;
+      for (const f of blockFieldsOf(prev)) {
+        const next = deleteBlockInArray(blocksOf(prev, f), blockId);
+        if (next) return { ...prev, [f]: next };
       }
-      const next = deleteBlockInArray(prev.body, blockId);
-      return next ? { ...prev, body: next } : prev;
+      return prev;
     });
     markDirty();
   }, [markDirty]);
 
   const canMoveBlockHere = useCallback((blockId: string, direction: 'up' | 'down') => {
     if (!draft) return false;
-    if (draft.type === 'chapter') {
-      return canMoveBlockInArray(draft.abstract,            blockId, direction)
-          || canMoveBlockInArray(draft.prerequisiteWarning, blockId, direction)
-          || canMoveBlockInArray(draft.prologue,            blockId, direction)
-          || canMoveBlockInArray(draft.epilogue,            blockId, direction);
-    }
-    return canMoveBlockInArray(draft.body, blockId, direction);
+    return blockFieldsOf(draft).some((f) => canMoveBlockInArray(blocksOf(draft, f), blockId, direction));
   }, [draft]);
 
   return { handleMoveBlock, handleDeleteBlock, canMoveBlockHere, prepareLayoutAnimation };

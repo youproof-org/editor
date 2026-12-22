@@ -34,7 +34,10 @@ const servicesDir = process.env.SERVICES_DIR || besideThisRepo('services')
 const locale = process.env.YOUPROOF_LOCALE || 'hu'
 const skip = !contentDir && 'no content checkout: set YOUPROOF_CONTENT_DIR, or check content out beside this repo'
 
-const KIND = { chapter: 'chapter', section: 'section', definition: 'entity', theorem: 'entity', proof: 'entity', remark: 'entity' }
+const KIND = {
+  chapter: 'chapter', section: 'section', definition: 'entity', theorem: 'entity', proof: 'entity', remark: 'entity',
+  article: 'standalone', newsletter: 'standalone', page: 'standalone', landing: 'standalone',
+}
 const BLOCK_FIELDS = ['body', 'abstract', 'prerequisiteWarning', 'prologue', 'epilogue']
 
 /** Every inline token of the file's reference texts, as written, in the order the site renders them. */
@@ -144,7 +147,7 @@ function choicesOf(root) {
   return { content, resolution, choices: buildReferenceChoices(content, resolution) }
 }
 
-const MODELLED = ['chapter', 'section', 'definition', 'theorem', 'proof', 'remark', 'claim', 'term']
+const MODELLED = ['chapter', 'section', 'article', 'newsletter', 'page', 'landing', 'definition', 'theorem', 'proof', 'remark', 'claim', 'term']
 
 test('the reference popup offers every target the real references use, under the same path, each naming its object', { skip }, (t) => {
   const { content, choices } = choicesOf(path.resolve(contentDir))

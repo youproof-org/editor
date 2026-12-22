@@ -55,6 +55,7 @@ Webviews call `client.request<T>(method, params?)` which returns a `Promise<T>` 
 interface ContentTreeData {
   books:      ContentTreeItem[];   // book → part → chapter → section hierarchy
   kb:         ContentTreeItem[];   // namespace tree with definitions / theorems / proofs / remarks
+  standalones: ContentTreeItem[];  // one group per standalone kind that has items, see below
   selectedId: string | null;       // currently selected object ID, from extension host state
 }
 
@@ -66,6 +67,8 @@ interface ContentTreeItem {
   children:    ContentTreeItem[];
 }
 ```
+
+`standalones` holds a `group` for each of `article`, `newsletter`, `page` and `landing`, in that order, labelled Articles, Newsletters, Pages and Landing pages, and only for a kind with items in the loaded locale. A group's children are its items, sorted by title, each with its sections. The loader finds them the way the site's graph does: by scanning `articles/`, `newsletter/`, `pages/` and `landing/` under the content root for `{folder}/{kind}.yaml`, with no ordering file. The sidebar shows the groups after Books and Knowledge Base.
 
 ---
 
@@ -153,6 +156,15 @@ interface ContentChapterData extends ContentObjectBase {
 interface ContentSectionData extends ContentObjectBase {
   type: 'section';
   body:       ContentBlock[];
+  standalone?: StandaloneKind;   // the kind of the standalone item it belongs to; absent in a chapter
+}
+
+// article | newsletter | page | landing — a chapter's fields without the prerequisite warning
+interface ContentStandaloneData extends ContentObjectBase {
+  type: StandaloneKind;          // 'article' | 'newsletter' | 'page' | 'landing'
+  abstract:            ContentBlock[];
+  prologue:            ContentBlock[];
+  epilogue:            ContentBlock[];
 }
 
 interface ContentTerm {
@@ -178,7 +190,7 @@ interface InflectedForm { base: string; suffix?: string; }
 // Resolved metadata for each embed target, keyed by targetId
 interface ContentTargetObject {
   id:    string;
-  type:  string;   // 'definition' | 'theorem' | 'proof' | 'remark' | 'chapter' | 'section' | 'term' | 'claim' | 'external'
+  type:  string;   // 'definition' | 'theorem' | 'proof' | 'remark' | 'chapter' | 'section' | a StandaloneKind | 'term' | 'claim' | 'external'
   label: string;   // title or name of the target object
   path?: string;   // set only on a sidebar pick, see endSelectTarget
 }
@@ -270,7 +282,20 @@ interface SaveChapterParams {
   prologue:            ContentBlock[];
   epilogue:            ContentBlock[];
 }
+
+// article | newsletter | page | landing — a chapter's block arrays without the prerequisite warning
+interface SaveStandaloneParams {
+  id:         string;
+  entityType: StandaloneKind;
+  abstract:   ContentBlock[];
+  prologue:   ContentBlock[];
+  epilogue:   ContentBlock[];
+}
 ```
+
+An `entityType` that isn't the object's type is refused. A standalone item's metadata (`slug`, `legacy-path`, `published-at`, `cookie-policy-version`, `meta`, `thumbnail`, `excerpt`) isn't modelled; the merge keeps it as the file has it, in the key order the content's standalone files are written in.
+
+**What a standalone item doesn't support.** The site numbers neither embeds nor figures on a standalone page, so the panel of a standalone item, or of one of its sections, offers no Embed in its block menu, shows no Self-reference field on a figure, and shows a `[*]` as an error (`StandaloneContext`, from `standaloneOf` in `media/src/editor/draftFields.ts`). The save of such a file, from the panel or recursive, is refused before anything changes when it holds an `embed` block, a figure `self-reference`, or a `[*]` the site would read in a block's text, nested blocks included, with an error saying which. A file that already has one can't be saved until it is removed in the YAML file.
 
 **Result:** `{}`
 
@@ -313,7 +338,7 @@ The extension host promotes the editor panel out of preview mode and opens the o
 **Direction:** sidebar → extension host  
 **Caller:** sidebar "Reload" button  
 **Params:** *(none)*  
-**Result:** same shape as `getContentTree` (`{ books, kb, selectedId }`)
+**Result:** same shape as `getContentTree` (`{ books, kb, standalones, selectedId }`)
 
 The extension host:
 1. Checks whether any open panel has unsaved changes. If so, shows an error message and returns the current tree without reloading.
@@ -361,11 +386,11 @@ interface DisplayTemplateChoice {
 
 interface ReferenceTargetChoice {
   path:   string;     // what an item's `target` holds for it
-  kind:   'chapter' | 'section' | 'definition' | 'theorem' | 'proof' | 'remark' | 'claim' | 'term';
+  kind:   'chapter' | 'section' | StandaloneKind | 'definition' | 'theorem' | 'proof' | 'remark' | 'claim' | 'term';
   id:     string;     // the model id
-  label:  string;     // '24.16. Tétel', '23.5.', '23.', a claim's '3.', a term's canonical form
+  label:  string;     // '24.16. Tétel', '23.5.', '23.', a claim's '3.', a term's canonical form, a standalone item's title
   title?: string;     // a chapter's, section's or entity's title; a claim's words without markup
-  owner?: string;     // the owner's label, for a claim, a term, a proof and a remark an entity lists
+  owner?: string;     // the owner's label, for a claim, a term, a proof and a remark an entity lists; a standalone item's title, for its section
   labelName?: string; // an entity's label variant, capitalized: 'Tétel', 'Lemma'
   position?: number;  // reading order; absent for what nothing embeds
   groups: { type?: string; parent?: string; label?: string };   // the shared `groupKeys`
@@ -384,7 +409,7 @@ interface TermVariantChoice {
 }
 ```
 
-The host builds it in `src/content/referenceChoices.ts` from the numbering, the loaded locale's display templates and the label registry, and keeps it until one of them changes, so it is built again after a save, a reload or a change to the collection, which are the times `referenceDisplaysChanged` fires. A target's `path` is the key the editor's numbering and the site's graph use: a proof under its theorem, a remark under the entity that lists it, a chapter under its book, a section under its chapter, a claim or a term under its entity. A remark that nothing lists has no path the grammar accepts, and a claim inside a subsection or a details block is not numbered by the site, so neither is offered. `uses` on a template and on a variant count the files' `references` lists as they were loaded or last saved. When the label registry couldn't be read, the result is `{ templates: [], targets: [], error }` with the same message `resolveReferenceTokens` gives.
+The host builds it in `src/content/referenceChoices.ts` from the numbering, the loaded locale's display templates and the label registry, and keeps it until one of them changes, so it is built again after a save, a reload or a change to the collection, which are the times `referenceDisplaysChanged` fires. A target's `path` is the key the editor's numbering and the site's graph use: a proof under its theorem, a remark under the entity that lists it, a chapter under its book, a standalone item at the top (`articles.{a}`, `newsletters.{n}`, `pages.{p}`, `landings.{l}`), a section under its chapter or standalone item, a claim or a term under its entity. A standalone item's sections are numbered within it, `1.`, `2.` and so on, as the shared numbering numbers them; a missing section withholds only those numbers. No template takes a standalone item, so the popup makes a `text` reference to one. For the panel of a page, the result holds only the pages, since the site lets a page reference pages and URLs only; a page's sections aren't held to it, as the site doesn't hold them. The popup's sidebar pick allows the kinds the result holds. A remark that nothing lists has no path the grammar accepts, and a claim inside a subsection or a details block is not numbered by the site, so neither is offered. `uses` on a template and on a variant count the files' `references` lists as they were loaded or last saved. When the label registry couldn't be read, the result is `{ templates: [], targets: [], error }` with the same message `resolveReferenceTokens` gives.
 
 The popup searches a term by its variants' words, the most used first, and a hit picks the term and the variant. It then lists the term templates rendered for that variant, those it renders first, most used first, and preselects `term-label`. A template whose `labelCases` the variant doesn't all define is listed disabled with "Add this form", which closes the popup and passes an `AddTermFormRequest`, `{ termId, termPath, ownerId, variant, caseKey }`, to the panel's `TermFormContext` (`media/src/editor/TermFormProvider.tsx`). When `ownerId`, the term's defining entity, is the panel's own, the panel opens its term popup on the term's token in whichever of its fields holds it, in edit mode, with the variant opened and a new row for the case, its base field focused. Otherwise it sends `requestTermForm`, and the owner's panel opens its term popup the same way once it has the request. The form is saved with the owner's normal save; the editor never writes the other file itself. The item it inserts is `{ display, variant, target }`, with `variant` left out for the default.
 
@@ -485,7 +510,7 @@ Without a pending pick it does nothing. Otherwise the host ends the pick and bro
 ```typescript
 interface ContentTargetObject {
   id:    string;
-  type:  string;   // 'chapter' | 'section' | 'definition' | 'theorem' | 'proof' | 'remark' | 'claim' | 'term'
+  type:  string;   // 'chapter' | 'section' | a StandaloneKind | 'definition' | 'theorem' | 'proof' | 'remark' | 'claim' | 'term'
   label: string;   // the object's title, else its name
   path?: string;   // the target's path, the same one getReferenceChoices gives for this id; absent for what it doesn't offer
 }
@@ -673,7 +698,7 @@ Sidebar                Extension host
   |                         | reopen panels by file path in new model
   |                         | restore selectedId (by file path, or last reopened)
   |                         | PanelManager.focusWhenReady(selectedId)
-  |<-- { books, kb, selectedId }--|
+  |<-- { books, kb, standalones, selectedId }--|
   | applyTreeData(data)     |
 ```
 
@@ -715,6 +740,6 @@ Sidebar                Extension host
   |--- reloadModel -------->|
   |                         | check dirty panels → found
   |                         | showErrorMessage(labels)
-  |<-- { books, kb, selectedId (unchanged) }--|
+  |<-- { books, kb, standalones, selectedId (unchanged) }--|
   | (tree unchanged)        |
 ```

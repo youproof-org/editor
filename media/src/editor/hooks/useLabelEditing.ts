@@ -9,7 +9,7 @@ interface Params {
 export function useLabelEditing({ setDraft, markDirty }: Params) {
   const handleLabelChange = useCallback((label: string | undefined) => {
     setDraft(prev => {
-      if (!prev || prev.type === 'chapter' || prev.type === 'section') return prev;
+      if (!prev || (prev.type !== 'definition' && prev.type !== 'theorem' && prev.type !== 'proof' && prev.type !== 'remark')) return prev;
       const { label: _previous, ...rest } = prev;
       return label === undefined ? rest : { ...rest, label };
     });

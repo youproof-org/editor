@@ -117,7 +117,12 @@ export function editorOutline(content: LoadedContent): { outline: ContentOutline
       })),
     })),
     entities,
-    standalones: [],
+    standalones: content.standalones.map((item) => ({
+      kind: item.type,
+      name: item.name,
+      title: item.title,
+      sections: item.sections.map((section) => ({ name: section.name, title: section.title })),
+    })),
   };
   return { outline, names };
 }
@@ -157,7 +162,8 @@ function missingEmbeds(content: LoadedContent, outline: ContentOutline): LoadPro
  * out which numbers missing content could change, so the editor never shows a
  * number the site would not.
  *
- * A missing section can shift the section and entity numbers of its chapter, a
+ * A missing section can shift the section and entity numbers of its chapter, or
+ * the section numbers of its standalone item, a
  * missing part or chapter the chapter numbers of its book, and any of them can be
  * where an entity is first embedded, which decides its number. So an entity's
  * number is trusted only when nothing is missing at or before the chapter that
@@ -169,12 +175,13 @@ export function numberContent(content: LoadedContent): ContentNumbering {
   const index = indexContent(outline);
   const problems = [...content.problems, ...missingEmbeds(content, outline)];
 
-  const scoped = (kind: 'book' | 'chapter', fqn: string) =>
+  const scoped = (kind: 'book' | 'chapter' | 'standalone', fqn: string) =>
     problems.filter(({ scope }) => scope?.kind === kind && scope.fqn === fqn);
   const positionOf = (scope: NumberingScope): number =>
     scope.kind === 'all' ? -Infinity : index.positions.get(scope.fqn) ?? -Infinity;
+  // A standalone item's problems renumber only its own sections, so they aren't in reading order.
   const ordered = problems
-    .filter((problem): problem is Required<LoadProblem> => problem.scope !== undefined)
+    .filter((problem): problem is Required<LoadProblem> => problem.scope !== undefined && problem.scope.kind !== 'standalone')
     .map((problem) => ({ problem, position: positionOf(problem.scope) }))
     .sort((a, b) => a.position - b.position);
 
@@ -189,7 +196,7 @@ export function numberContent(content: LoadedContent): ContentNumbering {
     const key = refTargetKey(target);
     if (target.type === 'chapter') return because(key, scoped('book', target.parentFqn));
     if (target.type === 'section') {
-      if (target.parentKind !== 'chapter') return undefined;
+      if (target.parentKind !== 'chapter') return because(key, scoped('standalone', target.parentFqn));
       const book = parseFqn(target.parentFqn, 'section target').parentFqn;
       return because(key, [...scoped('book', book), ...scoped('chapter', target.parentFqn)]);
     }

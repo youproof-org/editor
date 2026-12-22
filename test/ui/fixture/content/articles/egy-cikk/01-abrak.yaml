@@ -1,0 +1,10 @@
+type: section
+name: abrak
+slug: abrak
+locale: hu
+title: Ábrák
+body:
+  - type: figure
+    lead-in: Az ábra egy kört mutat.
+    src: kor
+    caption: Egy kör.

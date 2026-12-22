@@ -14,6 +14,8 @@ import EntityHeader from './EntityHeader';
 import { hasClaimBlock } from './labelPickerState';
 import EntityBody from './EntityBody';
 import { ReferenceDisplayStore, ReferenceDisplaysContext } from './referenceDisplays';
+import { StandaloneContext } from './contexts/StandaloneContext';
+import { standaloneOf } from './draftFields';
 
 interface Props { nodeId: string; }
 
@@ -45,6 +47,7 @@ export default function NodeView({ nodeId }: Props) {
 
   return (
     <SelectionContext.Provider value={selectionCtx}>
+    <StandaloneContext.Provider value={standaloneOf(draft)}>
     <ReferenceDisplaysContext.Provider value={referenceDisplays}>
     <LabelEditingProvider setDraft={setDraft} markDirty={markDirty}>
     <TargetSelectionProvider nodeId={nodeId} setDraft={setDraft} setTargetObjects={setTargetObjects} markDirty={markDirty} targetObjects={targetObjects}>
@@ -56,7 +59,7 @@ export default function NodeView({ nodeId }: Props) {
         <div className="node-view-content">
           <EntityHeader
             nodeId={nodeId} type={draft.type} title={draft.title ?? draft.name} isDirty={isDirty}
-            entityLabel={draft.type === 'chapter' || draft.type === 'section' ? undefined : {
+            entityLabel={draft.type !== 'definition' && draft.type !== 'theorem' && draft.type !== 'proof' && draft.type !== 'remark' ? undefined : {
               locale: draft.locale, type: draft.type, label: draft.label, hasLabelsBlock: draft.hasLabelsBlock ?? false,
               labelVariants: draft.labelVariants, labelRegistryError: draft.labelRegistryError,
             }}
@@ -79,6 +82,7 @@ export default function NodeView({ nodeId }: Props) {
     </TargetSelectionProvider>
     </LabelEditingProvider>
     </ReferenceDisplaysContext.Provider>
+    </StandaloneContext.Provider>
     </SelectionContext.Provider>
   );
 }

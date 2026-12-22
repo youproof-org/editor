@@ -5,6 +5,7 @@ import type {
   ContentObjectData,
   SaveContentObjectRequest,
   SaveChapterObjectRequest,
+  SaveStandaloneObjectRequest,
 } from '../../shared/types';
 
 interface Params {
@@ -33,6 +34,10 @@ export function useSaveOnCtrlS({ nodeId, draft, isDirtyRef, setIsDirty, setError
       params = { id: nodeId, entityType: 'chapter',
         abstract: d.abstract, prerequisiteWarning: d.prerequisiteWarning,
         prologue: d.prologue, epilogue: d.epilogue } as SaveChapterObjectRequest;
+    } else if (!('body' in d)) {
+      // A standalone item: the only type with neither a body nor a prerequisite warning.
+      params = { id: nodeId, entityType: d.type,
+        abstract: d.abstract, prologue: d.prologue, epilogue: d.epilogue } as SaveStandaloneObjectRequest;
     } else {
       const labelToSave = d.type === 'section' ? undefined : d.label;
       const claimLabelToSave = d.type === 'definition' || d.type === 'theorem' || d.type === 'remark' ? d.claimLabel : undefined;

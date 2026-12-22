@@ -2,8 +2,13 @@ import type { TermVariant } from '@youproof.org/content-model';
 
 // ─── Shared primitives ────────────────────────────────────────────────────────
 
+/** The standalone items: a chapter without the book, found by directory, one kind per folder. */
+export type StandaloneKind = 'article' | 'newsletter' | 'page' | 'landing';
+export const STANDALONE_KINDS: readonly StandaloneKind[] = ['article', 'newsletter', 'page', 'landing'];
+
 export type NodeType =
   | 'book' | 'part' | 'chapter' | 'section'
+  | StandaloneKind
   | 'namespace'
   | 'definition' | 'theorem' | 'proof' | 'remark';
 
@@ -39,11 +44,12 @@ export interface Term {
 
 export type RefTargetType =
   | 'chapter' | 'section'
+  | StandaloneKind
   | 'definition' | 'theorem' | 'proof' | 'remark'
   | 'claim' | 'term'
   | 'external'
-  // A well-formed target this editor cannot resolve, because it models only books
-  // and the knowledge base — a reference to an article, page, landing, book or part.
+  // A well-formed target this editor cannot resolve: a reference to a book or a
+  // part, which it doesn't offer as targets, or to something the loaded content lacks.
   // Modelled explicitly so it can be written back untouched instead of being
   // mistaken for an empty external and dropped; see RefTarget.fqn.
   | 'unresolved'
@@ -64,7 +70,8 @@ export type RefTargetType =
  * target's path from the object graph (so it follows a rename), and writes this
  * back verbatim when there is nothing to rebuild from. Without it, a reference the
  * editor does not model loses its target on the first save — which is what used to
- * happen to every article, page, landing and book reference.
+ * happen to every article, page, landing and book reference, before the editor loaded
+ * the standalone items.
  */
 export interface RefTarget {
   type: RefTargetType;
@@ -74,7 +81,7 @@ export interface RefTarget {
 
 // ─── References (inline, no file) ────────────────────────────────────────────
 
-export type RefParent = Chapter | Section | Definition | Theorem | Proof | Remark;
+export type RefParent = Chapter | Section | Standalone | Definition | Theorem | Proof | Remark;
 
 /**
  * A file's `references` list as the file last had it. The editor holds each
@@ -96,7 +103,7 @@ export interface FileReferences {
 // ─── Content blocks ───────────────────────────────────────────────────────────
 
 export type BlockParent =
-  | Chapter | Section | Definition | Theorem | Proof | Remark
+  | Chapter | Section | Standalone | Definition | Theorem | Proof | Remark
   | SubsectionBlock | DetailsBlock;
 
 interface BlockBase {
@@ -184,7 +191,25 @@ export interface Section {
   name: string; title: string; locale: string;
   references: FileReferences;
   body: ContentBlock[];
-  chapter: Chapter;
+  /** A chapter, or the standalone item whose directory holds the section. */
+  chapter: Chapter | Standalone;
+}
+
+// ─── Standalone items ─────────────────────────────────────────────────────────
+
+// An article, newsletter, page or landing: a chapter's fields without
+// `prerequisite-warning`, at the top level instead of under a book. Like a
+// chapter's, the metadata (`slug`, `excerpt`, `published-at`, `legacy-path`,
+// `meta`, `thumbnail`, `cookie-policy-version`) isn't modelled: the save merges
+// into the file, so it is kept as authored.
+export interface Standalone {
+  id: string; filePath: string; type: StandaloneKind;
+  name: string; title: string; locale: string;
+  references: FileReferences;
+  abstract: ContentBlock[];
+  prologue: ContentBlock[];
+  sections: Section[];
+  epilogue: ContentBlock[];
 }
 
 // ─── Knowledge base ───────────────────────────────────────────────────────────
@@ -247,6 +272,8 @@ export interface Remark extends EntityLabelFields, ClaimLabelFields {
 export interface LoadedContent {
   books: Book[];
   kb: Namespace[];
+  /** Each kind's items, sorted by title. */
+  standalones: Standalone[];
   /** Maps IDs of file-backed objects to their YAML file paths. */
   idToFilePath: Map<string, string>;
   /** Maps YAML file paths to the IDs of their corresponding objects. */
@@ -259,13 +286,14 @@ export interface LoadedContent {
 
 /**
  * Where a load problem can make the editor's numbers differ from the site's: a
- * missing section renumbers its chapter, a missing part or chapter its book, and
- * a missing book can move where any entity is first embedded.
+ * missing section renumbers its chapter or standalone item, a missing part or
+ * chapter its book, and a missing book can move where any entity is first embedded.
  */
 export type NumberingScope =
   | { kind: 'all' }
   | { kind: 'book'; fqn: string }
-  | { kind: 'chapter'; fqn: string };
+  | { kind: 'chapter'; fqn: string }
+  | { kind: 'standalone'; fqn: string };
 
 export interface LoadProblem {
   message: string;

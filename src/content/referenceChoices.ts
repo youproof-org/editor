@@ -99,7 +99,8 @@ function claimExcerpt(content: string): string | undefined {
  * Everything the loaded content holds that a reference can target, under the path
  * the site's graph keys it by, which is the key set of the editor's numbering: an
  * entity under the name `editorOutline` gives it, a chapter under its book, a
- * section under its chapter, and a claim or a term under its entity. Left out are a
+ * standalone item at the top, a section under its chapter or standalone item, and a
+ * claim or a term under its entity. Left out are a
  * remark that nothing lists, which the path grammar gives no address, and a claim
  * inside a subsection or a details block, since the site numbers only the claims of
  * an entity's own body. With the templates, as the popup offers them, and
@@ -135,6 +136,20 @@ export function buildReferenceChoices(content: LoadedContent, resolution: Refere
           add({ path: sectionFqn, kind: 'section', id: section.id, label: index.sections.get(sectionFqn)?.index ?? section.name, title: section.title });
         }
       }
+    }
+  }
+
+  // A standalone item takes only `text` references, since no template accepts it,
+  // and its sections are numbered within it.
+  for (const item of content.standalones) {
+    const itemFqn = fqnJoin('', item.type, item.name);
+    add({ path: itemFqn, kind: item.type, id: item.id, label: item.title });
+    for (const section of item.sections) {
+      const sectionFqn = fqnJoin(itemFqn, 'section', section.name);
+      add({
+        path: sectionFqn, kind: 'section', id: section.id, label: index.sections.get(sectionFqn)?.index ?? section.name,
+        title: section.title, owner: item.title,
+      });
     }
   }
 
@@ -197,4 +212,14 @@ function entityLabelName(registry: LabelRegistry, locale: string, type: string, 
   } catch {
     return type;
   }
+}
+
+/**
+ * The targets the file of `type` may reference. The site lets a page reference only
+ * pages and URLs, which the popup takes as typed, so a page is offered pages only.
+ * The page's sections aren't held to it, as the site doesn't hold them.
+ */
+export function referenceChoicesFor(type: string, choices: ReferenceChoices): ReferenceChoices {
+  if (type !== 'page') return choices;
+  return { ...choices, targets: choices.targets.filter((target) => target.kind === 'page') };
 }
