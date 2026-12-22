@@ -150,7 +150,7 @@ const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (
 
 test('saving an unedited panel through the webview writes every file byte for byte, a file folded at another width too', async (t) => {
   const s = await fresh(t)
-  const owners = (await s.tree()).filter((item) => ['chapter', 'section', 'definition', 'theorem', 'proof'].includes(item.type))
+  const owners = (await s.tree()).filter((item) => ['chapter', 'section', 'article', 'page', 'definition', 'theorem', 'proof'].includes(item.type))
   const before = Object.fromEntries(walk(s.root).map((file) => [file, readFileSync(file, 'utf8')]))
   let saved = 0
   for (const { label } of owners) {
@@ -161,7 +161,7 @@ test('saving an unedited panel through the webview writes every file byte for by
   }
   const changed = Object.keys(before).filter((file) => readFileSync(file, 'utf8') !== before[file]).map((file) => path.relative(s.root, file))
   assert.deepEqual(changed, [])
-  assert.equal(saved, 8)
+  assert.equal(saved, 11)
   assert.match(readFileSync(path.join(FIXTURE, 'books/konyv/01-resz/01-egy/01-primek.yaml'), 'utf8'), /mint ahogy az\n/, 'the fixture folds a paragraph short of 120 columns')
 })
 
@@ -173,7 +173,8 @@ test('saving every real content file unedited through the webview keeps it byte 
 }, async (t) => {
   const session = await openSession({ content: path.resolve(realContent) })
   t.after(() => session.close())
-  const owners = (await session.tree()).filter((item) => ['chapter', 'section', 'definition', 'theorem', 'proof', 'remark'].includes(item.type))
+  const owners = (await session.tree()).filter((item) =>
+    ['chapter', 'section', 'article', 'newsletter', 'page', 'landing', 'definition', 'theorem', 'proof', 'remark'].includes(item.type))
   const before = Object.fromEntries(walk(session.root).map((file) => [file, readFileSync(file, 'utf8')]))
   let saved = 0
   for (const { id } of owners) {

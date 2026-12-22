@@ -3,7 +3,7 @@ import * as path from 'path';
 import yaml from 'js-yaml';
 import type {
   LoadedContent, LoadProblem, NumberingScope,
-  Book, Part, Chapter, Section,
+  Book, Part, Chapter, Section, Standalone, StandaloneKind,
   Namespace, Definition, Theorem, Proof, Remark,
   Term, RefTarget, RefTargetType, RefParent, FileReferences,
   ContentBlock, BlockParent,
@@ -11,6 +11,7 @@ import type {
   ClaimLabelFields,
   EntityLabelFields,
 } from './model';
+import { STANDALONE_KINDS } from './model';
 import { fqnJoin, isExternalTarget, parseFqn, type FqnStep, type RefTargetKind } from '@youproof.org/content-model';
 import { fileReferenceTexts, readReferences, type DisplayTemplateCollection, type ReferenceFileKind } from '@youproof.org/display-templates';
 import { normalizeStrings } from './normalize';
@@ -42,6 +43,15 @@ function bookKey(b: string)                   { return `/books/${b}`; }
 function partKey(b: string, p: string)        { return `/books/${b}/${p}`; }
 function chapterKey(b: string, p: string, c: string) { return `/books/${b}/${p}/${c}`; }
 function sectionKey(b: string, p: string, c: string, s: string) { return `/books/${b}/${p}/${c}/${s}`; }
+
+// Standalone kind → the content directory its items sit in, one folder each, as the
+// services graph.ts reads them.
+export const STANDALONE_DIRS: Record<StandaloneKind, string> = {
+  article: 'articles',
+  newsletter: 'newsletter',
+  page: 'pages',
+  landing: 'landing',
+};
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
@@ -384,7 +394,7 @@ export function loadContent(
       chapter.prologue            = loadBlocks(data['prologue'], chapter);
       chapter.epilogue            = loadBlocks(data['epilogue'], chapter);
       chapter.sections = strArr(data, 'sections')
-        .map(s => loadSection(chapterYaml, s, chapterName, partName, bookName, chapter, chapterScope))
+        .map(s => loadSection(chapterYaml, s, chapter, chapterScope, sectionKey(bookName, partName, chapterName, s)))
         .filter((s): s is Section => s !== null);
       return chapter;
     } catch (err) {
@@ -393,9 +403,10 @@ export function loadContent(
     }
   }
 
+  // A section of a chapter or of a standalone item: a sibling file of `chapterYaml`,
+  // the parent's own file, found by its `name`.
   function loadSection(
-    chapterYaml: string, sectionName: string,
-    chapterName: string, partName: string, bookName: string, chapter: Chapter, chapterScope: NumberingScope,
+    chapterYaml: string, sectionName: string, chapter: Chapter | Standalone, chapterScope: NumberingScope, key: string,
   ): Section | null {
     const chapterDir = path.dirname(chapterYaml);
     let sectionFile: string | null;
@@ -409,18 +420,75 @@ export function loadContent(
     }
     try {
       const data = readYaml(sectionFile);
+      // The site refuses a standalone item's section in another locale.
+      if (chapter.type !== 'chapter' && localeOf(data) !== chapter.locale) {
+        throw new Error(`it is in locale '${localeOf(data)}', but its ${chapter.type} is in '${chapter.locale}'. A section has its ${chapter.type}'s locale`);
+      }
       const id   = genId();
       const section: Section = {
         id, filePath: sectionFile, type: 'section',
         name: sectionName, title: str(data, 'title', sectionName), locale: localeOf(data),
         references: noReferences(), body: [], chapter,
       };
-      registerFile(id, sectionFile); reg(id, section); regRef(sectionKey(bookName, partName, chapterName, sectionName), id);
+      registerFile(id, sectionFile); reg(id, section); regRef(key, id);
       section.references = loadReferences(sectionFile, 'section', section, data);
       section.body       = loadBlocks(data['body'], section);
       return section;
     } catch (err) {
       problem(`section '${sectionName}' could not be loaded from ${sectionFile}: ${failure(err)}`, chapterScope);
+      return null;
+    }
+  }
+
+  // ─── Standalone items ─────────────────────────────────────────────────────────
+
+  // Found by directory scan, as the site finds them: `{dir}/{folder}/{kind}.yaml`
+  // for each kind, with no ordering file. Items of other locales are skipped, and
+  // each kind's items are sorted by title, the order the sidebar shows them in.
+  function loadStandalones(): Standalone[] {
+    const items: Standalone[] = [];
+    for (const kind of STANDALONE_KINDS) {
+      const kindDir = path.join(contentRoot, STANDALONE_DIRS[kind]);
+      let entries: string[];
+      try { entries = fs.readdirSync(kindDir); } catch { continue; }
+      const ofKind: Standalone[] = [];
+      for (const entry of entries.sort()) {
+        const itemYaml = path.join(kindDir, entry, `${kind}.yaml`);
+        if (!fs.existsSync(itemYaml)) continue;
+        const item = loadStandalone(kind, itemYaml, entry);
+        if (item) ofKind.push(item);
+      }
+      ofKind.sort((a, b) => a.title.localeCompare(b.title, locale));
+      items.push(...ofKind);
+    }
+    return items;
+  }
+
+  function loadStandalone(kind: StandaloneKind, itemYaml: string, folder: string): Standalone | null {
+    try {
+      const data = readYaml(itemYaml);
+      if (localeOf(data) !== locale) return null;
+      const name = str(data, 'name', folder);
+      const fqn  = fqnJoin('', kind, name);
+      const id   = genId();
+      const item: Standalone = {
+        id, filePath: itemYaml, type: kind,
+        name, title: str(data, 'title', name), locale: localeOf(data),
+        references: noReferences(), abstract: [], prologue: [], sections: [], epilogue: [],
+      };
+      registerFile(id, itemYaml); reg(id, item); regRef(`/${STANDALONE_DIRS[kind]}/${name}`, id);
+      item.references = loadReferences(itemYaml, 'standalone', item, data);
+      item.abstract   = loadBlocks(data['abstract'], item);
+      item.prologue   = loadBlocks(data['prologue'], item);
+      item.epilogue   = loadBlocks(data['epilogue'], item);
+      const scope: NumberingScope = { kind: 'standalone', fqn };
+      item.sections = strArr(data, 'sections')
+        .map(s => loadSection(itemYaml, s, item, scope, `/${STANDALONE_DIRS[kind]}/${name}/${s}`))
+        .filter((s): s is Section => s !== null);
+      return item;
+    } catch (err) {
+      // No scope: nothing numbers a standalone item, so a missing one changes no number.
+      problem(`${kind} '${folder}' could not be loaded from ${itemYaml}: ${failure(err)}`);
       return null;
     }
   }
@@ -601,6 +669,7 @@ export function loadContent(
 
   const books = loadBooks(path.join(contentRoot, 'books'));
   const kb    = loadKnowledgeBase(path.join(contentRoot, 'knowledge-base'));
+  const standalones = loadStandalones();
 
   // ─── Pass 2 — resolve entity links and reference targets ─────────────────────
 
@@ -640,10 +709,10 @@ export function loadContent(
   }
 
   for (const { set, raw } of pending) {
-    set(resolveTarget(raw, { books, defsByName, thmsByName }));
+    set(resolveTarget(raw, { books, standalones, defsByName, thmsByName }));
   }
 
-  return { books, kb, idToFilePath, filePathToId, idToObject, problems };
+  return { books, kb, standalones, idToFilePath, filePathToId, idToObject, problems };
 }
 
 // ─── Reference target resolution (Pass 2) ────────────────────────────────────
@@ -659,15 +728,16 @@ export function loadContent(
  *
  * Runs in Pass 2, after ownership is wired, which is what makes the walk possible.
  *
- * Anything well-formed that this editor does not model — an article, page, landing,
- * book or part — comes back as `unresolved` WITH its path intact, so the writer can
- * put it back untouched. Returning an empty external instead is what used to delete
- * those targets on save.
+ * Anything well-formed that this editor does not offer as a target, a book or a
+ * part, or that the loaded content lacks, comes back as `unresolved` WITH its path
+ * intact, so the writer can put it back untouched. Returning an empty external
+ * instead is what used to delete those targets on save.
  */
 function resolveTarget(
   raw: unknown,
   roots: {
     books: Book[]
+    standalones: Standalone[]
     defsByName: Map<string, Definition>
     thmsByName: Map<string, Theorem>
   },
@@ -698,8 +768,10 @@ function resolveTarget(
         node = roots.defsByName.get(name) as unknown as Record<string, unknown>;
       } else if (kind === 'theorem') {
         node = roots.thmsByName.get(name) as unknown as Record<string, unknown>;
+      } else if ((STANDALONE_KINDS as readonly string[]).includes(kind)) {
+        node = roots.standalones.find(item => item.type === kind && item.name === name) as unknown as Record<string, unknown>;
       } else {
-        return unresolved; // article / page / landing: not modelled here
+        return unresolved;
       }
       if (!node) return unresolved;
       if (last) return found(kind as RefTargetType, node['id']);

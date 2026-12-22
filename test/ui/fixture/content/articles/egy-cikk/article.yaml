@@ -1,0 +1,19 @@
+type: article
+name: egy-cikk
+slug: egy-cikk
+locale: hu
+title: Egy cikk
+legacy-path: /regi-cikk
+meta:
+  title: Egy cikk
+excerpt: Egy rövid cikk a prímekről.
+references:
+  - { display: the-index-section, target: articles.egy-cikk.sections.abrak }
+abstract:
+  - type: narrative
+    content: A cikk absztraktja.
+prologue:
+  - type: narrative
+    content: Az ábrákat lásd [0].
+sections:
+  - abrak

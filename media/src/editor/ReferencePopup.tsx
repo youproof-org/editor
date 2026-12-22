@@ -21,7 +21,7 @@ import {
 import { useReferencePopupPlacement } from './hooks/useReferencePopupPlacement';
 
 export const REFERENCE_POPUP_SELECTOR = 'reference-popup';
-const REFERENCE_TARGET_KINDS = ['chapter', 'section', 'definition', 'theorem', 'proof', 'remark', 'claim', 'term'];
+const REFERENCE_TARGET_KINDS = ['chapter', 'section', 'article', 'newsletter', 'page', 'landing', 'definition', 'theorem', 'proof', 'remark', 'claim', 'term'];
 const POPUP_WIDTH = 480;
 
 interface Props {
@@ -248,7 +248,9 @@ export default function ReferencePopup({ request, panelId, choices, choicesError
   const pickInSidebar = () => {
     setPicking(true);
     setNotice(null);
-    selection.onBeginSelectTarget(REFERENCE_POPUP_SELECTOR, REFERENCE_TARGET_KINDS);
+    // The kinds the host offers this panel, which a page narrows to pages.
+    const offered = choices && !choices.error ? [...new Set(choices.targets.map((target) => target.kind))] : REFERENCE_TARGET_KINDS;
+    selection.onBeginSelectTarget(REFERENCE_POPUP_SELECTOR, offered);
   };
 
   useEffect(() => {
@@ -396,7 +398,7 @@ export default function ReferencePopup({ request, panelId, choices, choicesError
   } else if (picking) {
     body = (
       <div className="ref-popup-section">
-        <div className="ref-popup-message">Pick a chapter, section, entity, claim or term in the Content Explorer…</div>
+        <div className="ref-popup-message">Pick a chapter, section, article, newsletter, page, landing, entity, claim or term in the Content Explorer…</div>
         <div className="ref-popup-actions">
           <button ref={cancelPickRef} className="ref-popup-btn" onClick={() => selection.onEndSelectTarget(null)}>Cancel</button>
         </div>

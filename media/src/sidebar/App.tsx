@@ -44,6 +44,8 @@ function makeRootNodes(data: GetContentTreeResponse): ContentTreeItem[] {
   return [
     { id: BOOKS_GROUP_ID, type: 'group', label: 'Books', isFileBacked: false, children: data.books },
     { id: KB_GROUP_ID,    type: 'group', label: 'Knowledge Base', isFileBacked: false, children: data.kb },
+    // One root group per standalone kind that has items: Articles, Newsletters, Pages, Landing pages.
+    ...data.standalones,
   ];
 }
 
@@ -75,6 +77,7 @@ export default function App() {
     newExpanded.add(BOOKS_GROUP_ID);
     newExpanded.add(KB_GROUP_ID);
     if (isInitialLoad) data.books.forEach(b => newExpanded.add(b.id));
+    if (isInitialLoad) data.standalones.forEach(group => newExpanded.add(group.id));
 
     setNodes(newNodes);
     setExpanded(newExpanded);

@@ -1,0 +1,8 @@
+type: page
+name: impresszum
+slug: impresszum
+locale: hu
+title: Impresszum
+prologue:
+  - type: narrative
+    content: Az oldal üzemeltetője.

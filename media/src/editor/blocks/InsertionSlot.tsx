@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CREATABLE_BLOCK_TYPES, createEmptyBlock, type CreatableBlockType } from './createBlock';
 import type { ContentBlock } from '../../shared/types';
+import { useStandalone } from '../contexts/StandaloneContext';
 
 interface Props {
   onInsert: (block: ContentBlock) => void;
@@ -11,6 +12,9 @@ export default function InsertionSlot({ onInsert }: Props) {
   const [hovering,  setHovering]  = useState(false);
   const [popupPos,  setPopupPos]  = useState<{ top: number; left: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  // A standalone page numbers no embed, so its panel doesn't offer one.
+  const standalone = useStandalone();
+  const types = standalone ? CREATABLE_BLOCK_TYPES.filter(({ type }) => type !== 'embed') : CREATABLE_BLOCK_TYPES;
   const popupOpen = popupPos !== null;
   const expanded  = hovering || popupOpen;
 
@@ -42,7 +46,7 @@ export default function InsertionSlot({ onInsert }: Props) {
             onMouseDown={e => { e.preventDefault(); closePopup(); }} />
           <div className="block-type-popup"
             style={{ top: popupPos.top, left: popupPos.left }}>
-            {CREATABLE_BLOCK_TYPES.map(({ type, label }) => (
+            {types.map(({ type, label }) => (
               <button key={type} className="block-type-popup-item"
                 onClick={() => choose(type)}>{label}</button>
             ))}

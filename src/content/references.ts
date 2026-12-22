@@ -23,7 +23,10 @@ export function referencesSection(source: string): string | null {
   return lines.slice(start, end).join('\n') + '\n';
 }
 
+const STANDALONE_TYPES: readonly string[] = ['article', 'newsletter', 'page', 'landing'];
+
 export function referenceFileKind(type: string): ReferenceFileKind {
+  if (STANDALONE_TYPES.includes(type)) return 'standalone';
   return type === 'chapter' || type === 'section' ? type : 'entity';
 }
 

@@ -1,6 +1,7 @@
 export const BADGE: Record<string, string> = {
   definition: 'D', theorem: 'T', proof: 'P', remark: 'R',
   chapter: 'C', section: 'S', claim: '§', term: '★', external: 'E',
+  article: 'A', newsletter: 'N', page: 'P', landing: 'L',
 };
 
 export function badgeChar(type: string): string {

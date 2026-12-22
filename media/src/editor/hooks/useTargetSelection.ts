@@ -1,5 +1,6 @@
 import { Dispatch, SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
 import { useClient } from '../../shared/clientContext';
+import { mapBlockFields } from '../draftFields';
 import type {
   BeginSelectTargetRequest,
   ContentBlock,
@@ -38,16 +39,7 @@ export function useTargetSelection({ nodeId, setDraft, setTargetObjects, markDir
     };
     setDraft(prev => {
       if (!prev) return prev;
-      if (prev.type === 'chapter') {
-        return {
-          ...prev,
-          abstract:            prev.abstract.map(updateBlock),
-          prerequisiteWarning: prev.prerequisiteWarning.map(updateBlock),
-          prologue:            prev.prologue.map(updateBlock),
-          epilogue:            prev.epilogue.map(updateBlock),
-        };
-      }
-      return { ...prev, body: prev.body.map(updateBlock) };
+      return mapBlockFields(prev, (blocks) => blocks.map(updateBlock));
     });
     if (target) setTargetObjects(prev => ({ ...prev, [target.id]: target }));
     markDirty();

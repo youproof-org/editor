@@ -2,8 +2,13 @@ import type { TermVariant } from '@youproof.org/content-model';
 
 // ─── Sidebar tree ──────────────────────────────────────────────────────────────
 
+/** An article, newsletter, page or landing: a chapter's fields without the book, at the top level. */
+export type StandaloneKind = 'article' | 'newsletter' | 'page' | 'landing';
+export const STANDALONE_KINDS: readonly StandaloneKind[] = ['article', 'newsletter', 'page', 'landing'];
+
 export type NodeType =
   | 'book' | 'part' | 'chapter' | 'section'
+  | StandaloneKind
   | 'namespace'
   | 'definition' | 'theorem' | 'proof' | 'remark';
 
@@ -47,6 +52,12 @@ export interface SaveTheoremObjectRequest    extends SaveObjectBase { entityType
 export interface SaveProofObjectRequest      extends SaveObjectBase { entityType: 'proof';      body: ContentBlock[]; terms: ContentTerm[]; label?: string; }
 export interface SaveRemarkObjectRequest     extends SaveObjectBase { entityType: 'remark';     body: ContentBlock[]; terms: ContentTerm[]; label?: string; claimLabel?: string; }
 export interface SaveSectionObjectRequest    extends SaveObjectBase { entityType: 'section';    body: ContentBlock[]; }
+export interface SaveStandaloneObjectRequest extends SaveObjectBase {
+  entityType: StandaloneKind;
+  abstract: ContentBlock[];
+  prologue: ContentBlock[];
+  epilogue: ContentBlock[];
+}
 export interface SaveChapterObjectRequest    extends SaveObjectBase {
   entityType: 'chapter';
   abstract: ContentBlock[];
@@ -61,14 +72,17 @@ export type SaveContentObjectRequest =
   | SaveProofObjectRequest
   | SaveRemarkObjectRequest
   | SaveSectionObjectRequest
-  | SaveChapterObjectRequest;
+  | SaveChapterObjectRequest
+  | SaveStandaloneObjectRequest;
 
 // ─── Response types ────────────────────────────────────────────────────────────
 
 // `locales` = configured locale codes (one reload button each); `activeLocale`
 // = the locale currently loaded in the model.
-export interface GetContentTreeResponse { books: ContentTreeItem[]; kb: ContentTreeItem[]; selectedId: string | null; locales: string[]; activeLocale: string; }
-export interface ReloadModelResponse    { books: ContentTreeItem[]; kb: ContentTreeItem[]; selectedId: string | null; locales: string[]; activeLocale: string; }
+// `standalones` holds one group per kind, in the order of STANDALONE_KINDS, each with
+// that kind's items sorted by title; a kind with no items has no group.
+export interface GetContentTreeResponse { books: ContentTreeItem[]; kb: ContentTreeItem[]; standalones: ContentTreeItem[]; selectedId: string | null; locales: string[]; activeLocale: string; }
+export interface ReloadModelResponse    { books: ContentTreeItem[]; kb: ContentTreeItem[]; standalones: ContentTreeItem[]; selectedId: string | null; locales: string[]; activeLocale: string; }
 
 /** `path` is set on a sidebar pick of something a reference can target: what an item's `target` holds for it. */
 export interface ContentTargetObject { id: string; type: string; label: string; path?: string; }
@@ -108,7 +122,7 @@ export interface DisplayTemplateChoice {
   labelCases: string[];
 }
 
-export type ReferenceTargetKind = 'chapter' | 'section' | 'definition' | 'theorem' | 'proof' | 'remark' | 'claim' | 'term';
+export type ReferenceTargetKind = 'chapter' | 'section' | StandaloneKind | 'definition' | 'theorem' | 'proof' | 'remark' | 'claim' | 'term';
 
 /** Something the loaded content holds that a reference can target. */
 export interface ReferenceTargetChoice {
@@ -120,7 +134,7 @@ export interface ReferenceTargetChoice {
   /** Its number and label, such as `24.16. Tétel`, `23.5.` or `23.`, a claim's number, or a term's canonical form. */
   label: string;
   title?: string;
-  /** For a claim, a term, a proof and a remark that belongs to an entity: the owner's label. */
+  /** For a claim, a term, a proof and a remark that belongs to an entity: the owner's label. For a standalone item's section: the item's title. */
   owner?: string;
   /** For an entity: its label variant's canonical form, capitalized, which a template grouping by label groups under. */
   labelName?: string;
@@ -233,11 +247,19 @@ export interface ContentChapterData extends ContentObjectBase {
 export interface ContentSectionData extends ContentObjectBase {
   type: 'section';
   body: ContentBlock[];
+  /** The kind of the standalone item the section belongs to; absent for a chapter's section. */
+  standalone?: StandaloneKind;
+}
+export interface ContentStandaloneData extends ContentObjectBase {
+  type: StandaloneKind;
+  abstract: ContentBlock[];
+  prologue: ContentBlock[];
+  epilogue: ContentBlock[];
 }
 
 export type ContentObjectData =
   | ContentDefinitionData | ContentTheoremData | ContentProofData | ContentRemarkData
-  | ContentChapterData | ContentSectionData;
+  | ContentChapterData | ContentSectionData | ContentStandaloneData;
 
 // ─── Term popup ───────────────────────────────────────────────────────────────
 

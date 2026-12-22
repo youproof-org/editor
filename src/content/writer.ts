@@ -104,7 +104,7 @@ function formYaml(form: InflectedForm): Record<string, unknown> {
 }
 
 /** The types whose files the editor saves. */
-export const SAVED_TYPES = ['chapter', 'section', 'definition', 'theorem', 'proof', 'remark'];
+export const SAVED_TYPES = ['chapter', 'section', 'definition', 'theorem', 'proof', 'remark', 'article', 'newsletter', 'page', 'landing'];
 
 /**
  * The text a save writes for this file when its data is unchanged, as an edit
@@ -193,9 +193,13 @@ function withLiteralBlocks(dumped: string, literals: string[]): string {
 // addressed by its position in the list of the node that owns it rather than by
 // an identifier of its own. Keys not listed are still preserved —
 // appended after these — but list everything the content emits so nothing moves.
-// Types with NO entry here (book, article, newsletter, page, landing) are left
-// untouched by reorderYamlKeys, so their `meta`/`excerpt` keep their authored
-// position; add an entry when the editor gains a UI for those types.
+// Types with NO entry here (book) are left untouched by reorderYamlKeys; add an
+// entry when the editor gains a UI for one. The standalone types share the order
+// their files are written in, which differs from the content model doc's example:
+// every article, newsletter, page and landing in the content repo follows it.
+const STANDALONE_ORDER = ['type', 'name', 'slug', 'locale', 'title', 'legacy-path', 'published-at', 'cookie-policy-version',
+  'meta', 'thumbnail', 'excerpt', 'references', 'abstract', 'prologue', 'sections', 'epilogue'];
+
 const CANONICAL_ORDER: Record<string, string[]> = {
   definition: ['type', 'name', 'slug', 'locale', 'title', 'label', 'claim-label', 'remarks', 'terms', 'references', 'body'],
   theorem:    ['type', 'name', 'slug', 'locale', 'title', 'label', 'claim-label', 'proofs', 'remarks', 'terms', 'references', 'body'],
@@ -206,6 +210,7 @@ const CANONICAL_ORDER: Record<string, string[]> = {
   chapter:    ['type', 'name', 'slug', 'locale', 'title', 'excerpt', 'published-at', 'legacy-path',
                'meta', 'thumbnail', 'references',
                'abstract', 'prerequisite-warning', 'prologue', 'sections', 'epilogue'],
+  ...Object.fromEntries(['article', 'newsletter', 'page', 'landing'].map((type) => [type, STANDALONE_ORDER])),
 };
 
 function reorderYamlKeys(yamlDoc: Record<string, unknown>, type: string): Record<string, unknown> {

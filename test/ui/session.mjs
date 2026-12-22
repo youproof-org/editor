@@ -68,10 +68,10 @@ export async function openSession({ content = FIXTURE } = {}) {
   })
 
   const tree = async () => {
-    const { books, kb } = await request('getContentTree', {})
+    const { books, kb, standalones } = await request('getContentTree', {})
     const all = []
     const walk = (items) => { for (const item of items ?? []) { all.push(item); walk(item.children) } }
-    walk(books); walk(kb)
+    walk(books); walk(kb); walk(standalones)
     return all
   }
   const idOf = async (label) => {

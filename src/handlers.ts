@@ -6,7 +6,7 @@ import * as yaml from 'js-yaml';
 import type { MessageServer } from './protocol/messageServer';
 import type { PanelManager } from './views/panelManager';
 import type { TermFormRequests } from './views/termFormRequests';
-import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark, FileReferences, Term } from './content/model';
+import type { LoadedContent, Namespace, Definition, Theorem, Proof, Remark, FileReferences, Term, Standalone } from './content/model';
 import {
   fqnJoin, isExternalTarget, KEBAB_CASE, KB_ENTITY_TYPES as LABELLED_ENTITY_TYPES, LABEL_TYPES, labelCases,
   type LabelRegistry, type LabelTypeName, type FqnStep, type RefTargetKind,
@@ -23,7 +23,7 @@ import {
 import type { ReferenceResolution } from './content/numbering';
 import { resolveReferenceTokens } from './content/referenceDisplays';
 import { resolveSelfReference } from './content/selfReference';
-import { buildReferenceChoices } from './content/referenceChoices';
+import { buildReferenceChoices, referenceChoicesFor } from './content/referenceChoices';
 import { countTermReferences } from './content/termReferences';
 import { getLocales } from './content/locales';
 import { resolveServicesRoot, ServicesDataError, type ServicesData } from './content/servicesData';
@@ -35,7 +35,6 @@ import type {
   GetContentObjectRequest,
   SelectContentObjectRequest,
   SaveContentObjectRequest,
-  SaveChapterObjectRequest,
   SaveRecursivelyRequest,
   OpenContentObjectFileRequest,
   SetContentObjectDirtyRequest,
@@ -60,6 +59,8 @@ import type {
   ReloadModelResponse,
   ReloadModelRequest,
 } from './protocol/contentTypes';
+import { STANDALONE_KINDS, type StandaloneKind } from './protocol/contentTypes';
+import { selfReferencePlacements } from './protocol/referencePlacement';
 
 // ─── Handler context ──────────────────────────────────────────────────────────
 
@@ -131,14 +132,8 @@ export function registerHandlers(ctx: HandlerContext): void {
     };
     const terms   = serializeTerms(Array.isArray(obj['terms']) ? obj['terms'] as unknown[] : []);
     const ns      = obj['namespacePath'] as string;
-    const allBlocks: unknown[] = type === 'chapter'
-      ? [
-          ...(Array.isArray(obj['abstract'])            ? obj['abstract']            as unknown[] : []),
-          ...(Array.isArray(obj['prerequisiteWarning']) ? obj['prerequisiteWarning'] as unknown[] : []),
-          ...(Array.isArray(obj['prologue'])            ? obj['prologue']            as unknown[] : []),
-          ...(Array.isArray(obj['epilogue'])            ? obj['epilogue']            as unknown[] : []),
-        ]
-      : (Array.isArray(obj['body']) ? obj['body'] as unknown[] : []);
+    const allBlocks: unknown[] = blockFieldsOf(type)
+      .flatMap((field) => (Array.isArray(obj[field]) ? obj[field] as unknown[] : []));
     const targetObjects = buildTargetObjects(allBlocks, content);
     const selectedId = getSelectedId();
 
@@ -156,8 +151,16 @@ export function registerHandlers(ctx: HandlerContext): void {
         prologue:            serializeBlocks(obj['prologue']            as unknown[]),
         epilogue:            serializeBlocks(obj['epilogue']            as unknown[]),
         selectedId };
+    } else if (isStandaloneType(type)) {
+      contentObject = { ...base, type,
+        abstract: serializeBlocks(obj['abstract'] as unknown[]),
+        prologue: serializeBlocks(obj['prologue'] as unknown[]),
+        epilogue: serializeBlocks(obj['epilogue'] as unknown[]),
+        selectedId };
     } else if (type === 'section') {
-      contentObject = { ...base, type, body: serializeBlocks(obj['body'] as unknown[]), selectedId };
+      const parentType = (obj['chapter'] as Record<string, unknown> | undefined)?.['type'];
+      contentObject = { ...base, type, body: serializeBlocks(obj['body'] as unknown[]), selectedId,
+        ...(isStandaloneType(parentType) ? { standalone: parentType } : {}) };
     } else {
       throw new Error(`Unsupported type for getContentObject: ${type}`);
     }
@@ -228,24 +231,17 @@ export function registerHandlers(ctx: HandlerContext): void {
     }
 
     const obj = content.idToObject.get(p.id) as WireBlock;
+    if (p.entityType !== obj['type']) throw new Error(`A ${p.entityType} save was sent for ${articleOf(String(obj['type']))} ${String(obj['type'])}.`);
+    const fields = blockFieldsOf(p.entityType);
+    const wire = p as unknown as Record<string, unknown>;
+    // Checked before the model is touched, so a refused save leaves the panel's edits to fix.
+    assertStandaloneBlocksAreSound(obj, fields.map((field) => wire[field] as WireBlock[] | undefined));
     const oldBlockIds = new Set<string>();
     const newBlockIds = new Set<string>();
-    if (p.entityType === 'chapter') {
-      const cp = p as SaveChapterObjectRequest;
-      for (const f of ['abstract', 'prerequisiteWarning', 'prologue', 'epilogue'] as const) {
-        collectBlockIds(obj[f] as WireBlock[] | undefined, oldBlockIds);
-      }
-      obj['abstract']            = updateModelBlocks(cp.abstract            as unknown as WireBlock[], obj, content.idToObject);
-      obj['prerequisiteWarning'] = updateModelBlocks(cp.prerequisiteWarning as unknown as WireBlock[], obj, content.idToObject);
-      obj['prologue']            = updateModelBlocks(cp.prologue            as unknown as WireBlock[], obj, content.idToObject);
-      obj['epilogue']            = updateModelBlocks(cp.epilogue            as unknown as WireBlock[], obj, content.idToObject);
-      for (const f of ['abstract', 'prerequisiteWarning', 'prologue', 'epilogue'] as const) {
-        collectBlockIds(obj[f] as WireBlock[], newBlockIds);
-      }
-    } else {
-      collectBlockIds(obj['body'] as WireBlock[] | undefined, oldBlockIds);
-      obj['body'] = updateModelBlocks(p.body as unknown as WireBlock[], obj, content.idToObject);
-      collectBlockIds(obj['body'] as WireBlock[], newBlockIds);
+    for (const field of fields) collectBlockIds(obj[field] as WireBlock[] | undefined, oldBlockIds);
+    for (const field of fields) {
+      obj[field] = updateModelBlocks((wire[field] ?? []) as WireBlock[], obj, content.idToObject);
+      collectBlockIds(obj[field] as WireBlock[], newBlockIds);
     }
     for (const id of oldBlockIds) {
       if (!newBlockIds.has(id)) content.idToObject.delete(id);
@@ -428,9 +424,10 @@ export function registerHandlers(ctx: HandlerContext): void {
 
   server.onRequest('getReferenceChoices', async (params): Promise<GetReferenceChoicesResponse> => {
     const p = params as GetReferenceChoicesRequest;
-    if (!getContent().idToObject.has(p.id)) throw new Error(`Object not found: ${p.id}`);
+    const obj = getContent().idToObject.get(p.id) as Record<string, unknown> | undefined;
+    if (!obj) throw new Error(`Object not found: ${p.id}`);
     const choices = referenceChoices();
-    return typeof choices === 'string' ? { templates: [], targets: [], error: choices } : choices;
+    return typeof choices === 'string' ? { templates: [], targets: [], error: choices } : referenceChoicesFor(String(obj['type']), choices);
   });
 
   server.onRequest('getTermPopupData', async (params): Promise<GetTermPopupDataResponse> => {
@@ -472,7 +469,7 @@ export function registerHandlers(ctx: HandlerContext): void {
       if (found) {
         const t = found['type'] as string | undefined;
         let type: string | undefined;
-        if (['chapter', 'section', 'definition', 'theorem', 'proof', 'remark'].includes(t ?? '')) {
+        if (['chapter', 'section', ...STANDALONE_KINDS, 'definition', 'theorem', 'proof', 'remark'].includes(t ?? '')) {
           type = t;
         } else if (found['blockType'] === 'claim') {
           type = 'claim';
@@ -492,6 +489,68 @@ export function registerHandlers(ctx: HandlerContext): void {
     server.notify('targetSelectionEnded', { selectorId, result });
     return {};
   });
+}
+
+// ─── Standalone items ─────────────────────────────────────────────────────────
+
+function isStandaloneType(type: unknown): type is StandaloneKind {
+  return (STANDALONE_KINDS as readonly unknown[]).includes(type);
+}
+
+/** The model fields that hold an object's blocks, which a save sends under the same names. */
+function blockFieldsOf(type: string): string[] {
+  if (type === 'chapter') return ['abstract', 'prerequisiteWarning', 'prologue', 'epilogue'];
+  if (isStandaloneType(type)) return ['abstract', 'prologue', 'epilogue'];
+  return ['body'];
+}
+
+// The text fields of a block that the site reads `[*]` in, as it reads references.
+const SELF_REFERENCE_TEXT_FIELDS = ['content', 'leadIn', 'leadOut', 'caption', 'quote'];
+
+/**
+ * Refuse a save that would write what a standalone item doesn't support, in the
+ * item or in one of its sections: an `embed` block, a figure's `self-reference`, or
+ * a `[*]` the site would read. The site numbers neither embeds nor figures on a
+ * standalone page, so none of them renders there as it does in a chapter. The
+ * panel offers none of them; this catches what a file already has.
+ */
+function assertStandaloneBlocksAreSound(obj: WireBlock, lists: readonly (WireBlock[] | undefined)[]): void {
+  const owner = obj['type'] === 'section' ? (obj['chapter'] as WireBlock | undefined) : obj;
+  const kind = owner?.['type'];
+  if (!isStandaloneType(kind)) return;
+  const where = obj['type'] === 'section' ? `a section of ${articleOf(kind)} ${kind}` : `${articleOf(kind)} ${kind}`;
+  const walk = (blocks: WireBlock[] | undefined): void => {
+    for (const block of blocks ?? []) {
+      const type = block['blockType'];
+      if (type === 'embed') {
+        throw new Error(
+          `This file has an embed block, which ${where} doesn't support: the site numbers no embed on a ${kind}'s page. ` +
+            'Delete the block, or reference the entity instead, then save again.',
+        );
+      }
+      const selfReference = block['selfReference'] as { display?: string } | undefined;
+      if (type === 'figure' && selfReference?.display) {
+        throw new Error(
+          `A figure in this file has a self-reference, which ${where} doesn't support: the site numbers no figure on a ${kind}'s page. ` +
+            `Remove 'self-reference' from the figure in the YAML file, then reload the content and save again.`,
+        );
+      }
+      const texts = SELF_REFERENCE_TEXT_FIELDS.map((field) => block[field])
+        .concat(Array.isArray(block['items']) ? block['items'] : []);
+      if (texts.some((text) => typeof text === 'string' && selfReferencePlacements(text).length > 0)) {
+        throw new Error(
+          `This file has a [*], which ${where} doesn't support: the site numbers no figure on a ${kind}'s page. ` +
+            'Write the words in its place, then save again.',
+        );
+      }
+      walk(block['blocks'] as WireBlock[] | undefined);
+    }
+  };
+  for (const list of lists) walk(list);
+}
+
+function articleOf(kind: string): string {
+  return /^[aeiou]/.test(kind) ? 'an' : 'a';
 }
 
 // ─── Content navigation helpers ───────────────────────────────────────────────
@@ -516,8 +575,8 @@ type WireBlock = Record<string, unknown>;
  *
  * A resolved target's path is REBUILT from the object graph rather than echoed, so
  * it follows a rename or a move made in the editor. An unresolved one — a
- * well-formed path to something this editor does not model, i.e. an article, page,
- * landing, book or part — is written back verbatim from `fqn`.
+ * well-formed path to something this editor does not offer, a book or a part, or
+ * that the loaded content lacks — is written back verbatim from `fqn`.
  *
  * That last case is not defensive tidiness. Before targets became strings, an
  * unmodelled target loaded as an empty external and this function returned
@@ -616,9 +675,14 @@ function stepsForObject(
     case 'section': {
       const chapter = obj['chapter'] as Record<string, unknown> | undefined;
       if (!chapter) return null;
-      const parent = stepsForObject(chapter, 'chapter', content);
+      const parent = stepsForObject(chapter, chapter['type'] as RefTargetKind, content);
       return parent ? [...parent, self] : null;
     }
+    case 'article':
+    case 'newsletter':
+    case 'page':
+    case 'landing':
+      return [self];
     case 'part': {
       const book = obj['book'] as { name: string } | undefined;
       if (!book?.name) return null;
@@ -734,6 +798,7 @@ export function saveFromModel(id: string, content: LoadedContent, templates?: Di
   // still intact, not halfway through being rewritten.
   assertSlugsAreSound(obj, type);
   assertTermsAreSound(obj, type);
+  assertStandaloneBlocksAreSound(obj, blockFieldsOf(type).map((field) => obj[field] as WireBlock[] | undefined));
   if (KB_ENTITY_TYPES.includes(type) && 'labels' in yamlDoc) {
     throw new Error(
       `${path.basename(filePath)} still has a 'labels' block, which the site no longer accepts. ` +
@@ -750,7 +815,7 @@ export function saveFromModel(id: string, content: LoadedContent, templates?: Di
     );
   }
 
-  if (type === 'chapter') {
+  if (type === 'chapter' || isStandaloneType(type)) {
     const merge = (yamlField: string, modelBlocks: WireBlock[]) => {
       if (!Array.isArray(modelBlocks) || modelBlocks.length === 0) {
         delete yamlDoc[yamlField];
@@ -760,7 +825,7 @@ export function saveFromModel(id: string, content: LoadedContent, templates?: Di
       yamlDoc[yamlField] = mergeBlocks(orig, modelBlocks, content);
     };
     merge('abstract',             obj['abstract']            as WireBlock[]);
-    merge('prerequisite-warning', obj['prerequisiteWarning'] as WireBlock[]);
+    if (type === 'chapter') merge('prerequisite-warning', obj['prerequisiteWarning'] as WireBlock[]);
     merge('prologue',             obj['prologue']            as WireBlock[]);
     merge('epilogue',             obj['epilogue']            as WireBlock[]);
   } else {
@@ -1207,7 +1272,14 @@ function buildTargetObjects(blocks: unknown[], content: LoadedContent): Record<s
 
 // ─── Content tree builder ─────────────────────────────────────────────────────
 
-export function buildContentTree(content: LoadedContent): Pick<GetContentTreeResponse, 'books' | 'kb'> {
+const STANDALONE_GROUP_LABELS: Record<StandaloneKind, string> = {
+  article: 'Articles',
+  newsletter: 'Newsletters',
+  page: 'Pages',
+  landing: 'Landing pages',
+};
+
+export function buildContentTree(content: LoadedContent): Pick<GetContentTreeResponse, 'books' | 'kb' | 'standalones'> {
   function termItems(terms: Array<{ id: string; name: string }>): ContentTreeItem[] {
     return terms.map(t => ({ id: t.id, type: 'term' as const, label: `${t.name}`, isFileBacked: false, children: [] }));
   }
@@ -1278,7 +1350,21 @@ export function buildContentTree(content: LoadedContent): Pick<GetContentTreeRes
     })),
   }));
 
-  return { books, kb: content.kb.map(nsToTree) };
+  const standaloneItem = (item: Standalone): ContentTreeItem => ({
+    id: item.id, type: item.type, label: item.title, isFileBacked: true,
+    children: item.sections.map(section => ({
+      id: section.id, type: 'section' as const, label: section.title, isFileBacked: true, children: [],
+    })),
+  });
+  const standalones: ContentTreeItem[] = STANDALONE_KINDS.flatMap((kind) => {
+    const items = content.standalones.filter((item) => item.type === kind);
+    return items.length === 0 ? [] : [{
+      id: `__group:${kind}`, type: 'group' as const, label: STANDALONE_GROUP_LABELS[kind], isFileBacked: false,
+      children: items.map(standaloneItem),
+    }];
+  });
+
+  return { books, kb: content.kb.map(nsToTree), standalones };
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

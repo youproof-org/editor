@@ -1,5 +1,6 @@
 import { maskFormulas } from '../shared/formula';
 import type { ContentBlock, ContentObjectData, ContentTerm } from '../shared/types';
+import { mapBlockFields } from './draftFields';
 import { encodeTermToken, findTermTokens, newTermId, TERM_TOKEN_RE, termPlainText } from './termToken';
 
 const TERM_MARKER_RE = /\[\[([a-zA-Z][a-zA-Z0-9-]*)\]\]/g;
@@ -97,10 +98,7 @@ export function releaseTerms(draft: ContentObjectData): ContentObjectData {
       const term = findTermTokens(token)[0]?.term;
       return term ? termPlainText(term) : '';
     });
-    return draft.type === 'chapter'
-      ? { ...draft, abstract: mapAllStrings(draft.abstract, plain), prerequisiteWarning: mapAllStrings(draft.prerequisiteWarning, plain),
-          prologue: mapAllStrings(draft.prologue, plain), epilogue: mapAllStrings(draft.epilogue, plain) }
-      : { ...draft, body: mapAllStrings(draft.body, plain) };
+    return mapBlockFields(draft, (blocks) => mapAllStrings(blocks, plain));
   }
   const terms: ContentTerm[] = [];
   const release = (text: string) => {

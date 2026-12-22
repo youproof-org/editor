@@ -169,6 +169,10 @@ body {
 .badge-book      { background: #3a8a6e; color: #fff; }
 .badge-part      { background: #2d6fa3; color: #fff; }
 .badge-chapter   { background: #6a5acd; color: #fff; }
+.badge-article    { background: #b5527a; color: #fff; }
+.badge-newsletter { background: #c27c2c; color: #fff; }
+.badge-page       { background: #5a7a8c; color: #fff; }
+.badge-landing    { background: #7a8c3a; color: #fff; }
 .badge-section   { background: transparent; color: var(--vscode-descriptionForeground); border: 1px solid currentColor; }
 .badge-namespace { background: #8a7a00; color: #fff; }
 .badge-definition { background: #4EC9B0; color: #1e1e1e; }
